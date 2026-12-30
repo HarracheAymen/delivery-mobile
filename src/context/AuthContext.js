@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, setAuthToken, socket } from '../config/api';
 
@@ -11,6 +11,40 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  const logout = useCallback(async () => {
+    if (socket.connected) socket.disconnect();
+    setAuthToken(null);
+    setToken(null);
+    setUser(null);
+    await AsyncStorage.multiRemove([TOKEN_KEY, USER_KEY]);
+  }, []);
+
+  useEffect(() => {
+    const interceptorId = api.interceptors.response.use(
+      (res) => res,
+      async (error) => {
+        const status = error.response?.status;
+        const url = error.config?.url || '';
+        const isAuthRoute = url.includes('/auth/login') || url.includes('/auth/register');
+
+        if (status === 401 && !isAuthRoute) {
+          await logout();
+        }
+        return Promise.reject(error);
+      }
+    );
+
+    const onConnectError = (err) => {
+      console.warn('Socket auth/connect error:', err?.message);
+    };
+    socket.on('connect_error', onConnectError);
+
+    return () => {
+      api.interceptors.response.eject(interceptorId);
+      socket.off('connect_error', onConnectError);
+    };
+  }, [logout]);
+
   useEffect(() => {
     const restoreSession = async () => {
       try {
@@ -22,7 +56,8 @@ export function AuthProvider({ children }) {
           setAuthToken(storedToken);
           setToken(storedToken);
           setUser(storedUser);
-          if (!socket.connected) socket.connect();
+          if (socket.connected) socket.disconnect();
+          socket.connect();
         }
       } catch (err) {
         console.warn('Session restore error:', err?.message);
@@ -46,7 +81,8 @@ export function AuthProvider({ children }) {
       [TOKEN_KEY, newToken],
       [USER_KEY, JSON.stringify(newUser)],
     ]);
-    if (!socket.connected) socket.connect();
+    if (socket.connected) socket.disconnect();
+    socket.connect();
   };
 
   const login = async (phone, password) => {
@@ -79,16 +115,7 @@ export function AuthProvider({ children }) {
       return newUser;
     }
 
-    // If register endpoint doesn't return a token directly, log in immediately
     return login(phone, password);
-  };
-
-  const logout = async () => {
-    if (socket.connected) socket.disconnect();
-    setAuthToken(null);
-    setToken(null);
-    setUser(null);
-    await AsyncStorage.multiRemove([TOKEN_KEY, USER_KEY]);
   };
 
   return (

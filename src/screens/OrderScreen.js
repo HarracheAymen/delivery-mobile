@@ -10,6 +10,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { api, socket } from '../config/api';
+import { useAuth } from '../context/AuthContext';
 import {
   ORDER_STEPS,
   formatAddress,
@@ -21,7 +22,8 @@ import {
 export default function OrderScreen({ route, navigation }) {
   const initialOrder = route.params?.order || null;
   const activeOrderId = route.params?.orderId || initialOrder?._id || initialOrder?.id;
-
+  const { user } = useAuth();
+  const canAccessOps = ['restaurant_owner', 'courier', 'driver', 'admin'].includes(user?.role);
   const [order, setOrder] = useState(initialOrder);
   const [refreshing, setRefreshing] = useState(false);
   const [socketConnected, setSocketConnected] = useState(socket.connected);
@@ -186,10 +188,12 @@ export default function OrderScreen({ route, navigation }) {
           </View>
         )}
 
-        <TouchableOpacity style={styles.opsShortcut} onPress={() => navigation.navigate('Ops')}>
-          <Ionicons name="swap-horizontal-outline" size={18} color="#15803D" />
-          <Text style={styles.opsShortcutText}>Tester côté Cuisine / Livreur (en direct)</Text>
-        </TouchableOpacity>
+       {canAccessOps && (
+          <TouchableOpacity style={styles.opsShortcut} onPress={() => navigation.navigate('Ops')}>
+            <Ionicons name="swap-horizontal-outline" size={18} color="#15803D" />
+            <Text style={styles.opsShortcutText}>Tester côté Cuisine / Livreur (en direct)</Text>
+          </TouchableOpacity>
+        )}
       </ScrollView>
     </SafeAreaView>
   );

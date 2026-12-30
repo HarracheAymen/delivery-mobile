@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -16,6 +16,10 @@ import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { formatDZD } from '../utils/orderStatus';
 
+const SERVICE_FEE_RATE = 0.1;
+const SERVICE_FEE_CAP = 250;
+const DEFAULT_DELIVERY_FEE = 200;
+
 export default function CartScreen({ navigation }) {
   const { user } = useAuth();
   const {
@@ -26,7 +30,6 @@ export default function CartScreen({ navigation }) {
     clearCart,
     subtotal,
     deliveryFee,
-    total,
   } = useCart();
 
   const [addressLabel, setAddressLabel] = useState('Maison');
@@ -34,17 +37,28 @@ export default function CartScreen({ navigation }) {
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const handlePlaceOrder = async () => {
-    if (items.length === 0 || !restaurant) return;
-    if (!landmark.trim()) {
-      Alert.alert('Adresse requise', 'Veuillez indiquer un repère de livraison.');
-      return;
-    }
+  const pricingBreakdown = useMemo(() => {
+    const safeSubtotal = Number(subtotal) || 0;
+    const rawFee = Math.round(safeSubtotal * SERVICE_FEE_RATE);
+    const serviceFee = Math.min(rawFee, SERVICE_FEE_CAP);
+    const safeDelivery =
+      Number.isFinite(Number(deliveryFee)) && Number(deliveryFee) > 0
+        ? Number(deliveryFee)
+        : DEFAULT_DELIVERY_FEE;
+    const totalAmount = safeSubtotal + serviceFee + safeDelivery;
 
+    return {
+      subtotal: safeSubtotal,
+      serviceFee,
+      deliveryFee: safeDelivery,
+      totalAmount,
+    };
+  }, [subtotal, deliveryFee]);
+
+  const submitOrderRequest = async () => {
     setSubmitting(true);
     try {
       const payload = {
-        customer: user?.id || user?._id,
         restaurant: restaurant._id || restaurant.id,
         items: items.map((entry) => ({
           menuItem: entry.menuItem._id || entry.menuItem.id,
@@ -53,9 +67,7 @@ export default function CartScreen({ navigation }) {
           price: Number(entry.menuItem.price || 0),
         })),
         pricing: {
-          subtotal,
-          deliveryFee,
-          totalAmount: total,
+          deliveryFee: pricingBreakdown.deliveryFee,
         },
         deliveryAddress: {
           label: addressLabel.trim() || 'Maison',
@@ -66,7 +78,7 @@ export default function CartScreen({ navigation }) {
           },
         },
         notes: notes.trim(),
-        paymentMethod: 'CASH_ON_DELIVERY',
+        payment: { method: 'COD' },
       };
 
       const res = await api.post('/orders', payload);
@@ -92,6 +104,28 @@ export default function CartScreen({ navigation }) {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handlePlaceOrder = async () => {
+    if (items.length === 0 || !restaurant) return;
+    if (!landmark.trim()) {
+      Alert.alert('Adresse requise', 'Veuillez indiquer un repère de livraison.');
+      return;
+    }
+
+    if (!user) {
+      Alert.alert(
+        'Connexion requise',
+        'Connectez-vous pour finaliser votre commande. Votre panier est conservé.',
+        [
+          { text: 'Annuler', style: 'cancel' },
+          { text: 'Se connecter', onPress: () => navigation.navigate('Login') },
+        ]
+      );
+      return;
+    }
+
+    await submitOrderRequest();
   };
 
   if (items.length === 0) {
@@ -123,11 +157,11 @@ export default function CartScreen({ navigation }) {
                 </View>
                 <View style={styles.qtyWrap}>
                   <TouchableOpacity style={styles.qtyBtn} onPress={() => decrementItem(itemId)}>
-                    <Ionicons name="remove" size={16} color="#15803D" />
+                    <Ionicons name="remove" size={16} color="#EA580C" />
                   </TouchableOpacity>
                   <Text style={styles.qtyNum}>{entry.quantity}</Text>
                   <TouchableOpacity
-                    style={[styles.qtyBtn, { backgroundColor: '#15803D' }]}
+                    style={[styles.qtyBtn, { backgroundColor: '#EA580C' }]}
                     onPress={() => addItem(restaurant, entry.menuItem)}
                   >
                     <Ionicons name="add" size={16} color="#FFFFFF" />
@@ -158,17 +192,22 @@ export default function CartScreen({ navigation }) {
         </View>
 
         <View style={styles.card}>
+          <Text style={styles.sectionTitle}>Facture transparente</Text>
           <View style={styles.sumRow}>
-            <Text style={styles.sumLabel}>Sous-total</Text>
-            <Text style={styles.sumVal}>{formatDZD(subtotal)}</Text>
+            <Text style={styles.sumLabel}>Sous-total (prix réel)</Text>
+            <Text style={styles.sumVal}>{formatDZD(pricingBreakdown.subtotal)}</Text>
+          </View>
+          <View style={styles.sumRow}>
+            <Text style={styles.sumLabel}>Frais de service (10%, max 250 دج)</Text>
+            <Text style={styles.sumVal}>{formatDZD(pricingBreakdown.serviceFee)}</Text>
           </View>
           <View style={styles.sumRow}>
             <Text style={styles.sumLabel}>Frais de livraison</Text>
-            <Text style={styles.sumVal}>{formatDZD(deliveryFee)}</Text>
+            <Text style={styles.sumVal}>{formatDZD(pricingBreakdown.deliveryFee)}</Text>
           </View>
           <View style={[styles.sumRow, styles.totalRow]}>
-            <Text style={styles.totalLabel}>Total</Text>
-            <Text style={styles.totalVal}>{formatDZD(total)}</Text>
+            <Text style={styles.totalLabel}>Total à payer</Text>
+            <Text style={styles.totalVal}>{formatDZD(pricingBreakdown.totalAmount)}</Text>
           </View>
         </View>
       </ScrollView>
@@ -182,7 +221,9 @@ export default function CartScreen({ navigation }) {
           {submitting ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={styles.orderBtnText}>Commander • {formatDZD(total)}</Text>
+            <Text style={styles.orderBtnText}>
+              {user ? 'Commander' : 'Connexion & Commander'} • {formatDZD(pricingBreakdown.totalAmount)}
+            </Text>
           )}
         </TouchableOpacity>
       </View>
@@ -191,19 +232,25 @@ export default function CartScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F3F4F6' },
+  safe: { flex: 1, backgroundColor: '#FAFAFA' },
   content: { padding: 16, paddingBottom: 100 },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F3F4F6' },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FAFAFA' },
   emptyTitle: { fontSize: 16, fontWeight: '700', color: '#374151', marginTop: 10 },
   backBtn: {
     marginTop: 16,
-    backgroundColor: '#15803D',
+    backgroundColor: '#EA580C',
     paddingHorizontal: 20,
     paddingVertical: 12,
     borderRadius: 12,
   },
   backBtnText: { color: '#FFFFFF', fontWeight: '700' },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 14, padding: 16, marginBottom: 12, elevation: 1 },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 12,
+    elevation: 1,
+  },
   sectionTitle: { fontSize: 16, fontWeight: '800', color: '#111827', marginBottom: 12 },
   itemRow: {
     flexDirection: 'row',
@@ -219,7 +266,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 8,
-    backgroundColor: '#DCFCE7',
+    backgroundColor: '#FFEDD5',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -245,7 +292,7 @@ const styles = StyleSheet.create({
   },
   codText: { color: '#15803D', fontWeight: '700', fontSize: 13 },
   sumRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
-  sumLabel: { fontSize: 14, color: '#4B5563' },
+  sumLabel: { fontSize: 13, color: '#4B5563', flex: 1, paddingRight: 8 },
   sumVal: { fontSize: 14, fontWeight: '600', color: '#111827' },
   totalRow: {
     borderTopWidth: 1,
@@ -255,8 +302,18 @@ const styles = StyleSheet.create({
     marginBottom: 0,
   },
   totalLabel: { fontSize: 16, fontWeight: '800', color: '#111827' },
-  totalVal: { fontSize: 16, fontWeight: '800', color: '#15803D' },
-  footer: { backgroundColor: '#FFFFFF', padding: 16, borderTopWidth: 1, borderTopColor: '#E5E7EB' },
-  orderBtn: { backgroundColor: '#15803D', paddingVertical: 15, borderRadius: 12, alignItems: 'center' },
-  orderBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
+  totalVal: { fontSize: 17, fontWeight: '800', color: '#EA580C' },
+  footer: {
+    backgroundColor: '#FFFFFF',
+    padding: 16,
+    borderTopWidth: 1,
+    borderTopColor: '#E5E7EB',
+  },
+  orderBtn: {
+    backgroundColor: '#EA580C',
+    paddingVertical: 15,
+    borderRadius: 14,
+    alignItems: 'center',
+  },
+  orderBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
 });

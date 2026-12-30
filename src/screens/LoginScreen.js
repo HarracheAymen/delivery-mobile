@@ -20,7 +20,7 @@ const ROLES = [
   { key: 'courier', label: 'Livreur' },
 ];
 
-export default function LoginScreen() {
+export default function LoginScreen({ navigation }) {
   const { login, register } = useAuth();
   const [mode, setMode] = useState('login');
   const [name, setName] = useState('');
@@ -48,6 +48,12 @@ export default function LoginScreen() {
         await login(phone, password);
       } else {
         await register({ name, phone, password, role });
+      }
+
+      if (navigation.canGoBack()) {
+        navigation.goBack();
+      } else {
+        navigation.navigate('Home');
       }
     } catch (err) {
       const msg =
@@ -194,14 +200,14 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F3F4F6' },
+  safe: { flex: 1, backgroundColor: '#FAFAFA' },
   container: { flexGrow: 1, justifyContent: 'center', padding: 20 },
   header: { alignItems: 'center', marginBottom: 24 },
   logoCircle: {
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: '#15803D',
+    backgroundColor: '#EA580C',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 12,
@@ -227,7 +233,7 @@ const styles = StyleSheet.create({
   segmentBtn: { flex: 1, paddingVertical: 10, borderRadius: 8, alignItems: 'center' },
   segmentBtnActive: { backgroundColor: '#FFFFFF', elevation: 1 },
   segmentText: { fontSize: 14, fontWeight: '600', color: '#6B7280' },
-  segmentTextActive: { color: '#15803D' },
+  segmentTextActive: { color: '#EA580C' },
   label: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 6, marginTop: 10 },
   input: {
     borderWidth: 1,
@@ -258,9 +264,9 @@ const styles = StyleSheet.create({
     borderColor: '#D1D5DB',
     alignItems: 'center',
   },
-  roleChipActive: { backgroundColor: '#DCFCE7', borderColor: '#15803D' },
+  roleChipActive: { backgroundColor: '#FFEDD5', borderColor: '#EA580C' },
   roleChipText: { fontSize: 13, fontWeight: '600', color: '#4B5563' },
-  roleChipTextActive: { color: '#15803D' },
+  roleChipTextActive: { color: '#EA580C' },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -272,7 +278,7 @@ const styles = StyleSheet.create({
   },
   errorText: { flex: 1, color: '#B91C1C', fontSize: 13 },
   submitBtn: {
-    backgroundColor: '#15803D',
+    backgroundColor: '#EA580C',
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Image,
   RefreshControl,
   StyleSheet,
   Text,
@@ -13,6 +14,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { api } from '../config/api';
 import { useCart } from '../context/CartContext';
 import { extractList, formatDZD } from '../utils/orderStatus';
+
+const FALLBACK_BANNER =
+  'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=900&q=75';
 
 export default function RestaurantScreen({ route, navigation }) {
   const { restaurant } = route.params;
@@ -49,13 +53,19 @@ export default function RestaurantScreen({ route, navigation }) {
     fetchMenu(false);
   }, [fetchMenu]);
 
+  const isPartner =
+    restaurant.orderMode === 'app_partner' || restaurant.mode === 'PARTNER' || restaurant.isPartner;
+  const isOpen = restaurant.isOpen !== false;
+  const bannerUri = restaurant.image || restaurant.coverImage || FALLBACK_BANNER;
+  const landmark = restaurant.addressDetails?.streetOrLandmark || restaurant.address || 'Aïn Beïda';
+
   const renderItem = ({ item }) => {
     const itemId = item._id || item.id;
     const qty = getItemQuantity(itemId);
-    const unavailable = item.isAvailable === false;
+    const unavailable = item.isAvailable === false || !isOpen;
 
     return (
-      <View style={[styles.itemCard, unavailable && { opacity: 0.55 }]}>
+      <View style={[styles.itemCard, unavailable && { opacity: 0.6 }]}>
         <View style={{ flex: 1 }}>
           <Text style={styles.itemName}>{item.name}</Text>
           {item.description ? (
@@ -68,16 +78,18 @@ export default function RestaurantScreen({ route, navigation }) {
             {item.prepTimeMinutes ? (
               <Text style={styles.prepText}>• ~{item.prepTimeMinutes} min</Text>
             ) : null}
-            {unavailable ? <Text style={styles.unavailText}>Indisponible</Text> : null}
+            {item.isAvailable === false ? (
+              <Text style={styles.unavailText}>Indisponible</Text>
+            ) : null}
           </View>
         </View>
 
-        {!unavailable && (
+        {item.isAvailable !== false && (
           <View style={styles.qtyControl}>
             {qty > 0 ? (
               <>
                 <TouchableOpacity style={styles.qtyBtn} onPress={() => decrementItem(itemId)}>
-                  <Ionicons name="remove" size={18} color="#15803D" />
+                  <Ionicons name="remove" size={18} color="#EA580C" />
                 </TouchableOpacity>
                 <Text style={styles.qtyText}>{qty}</Text>
                 <TouchableOpacity
@@ -89,10 +101,11 @@ export default function RestaurantScreen({ route, navigation }) {
               </>
             ) : (
               <TouchableOpacity
-                style={styles.addBtn}
+                style={[styles.addBtn, !isOpen && { opacity: 0.5 }]}
+                disabled={!isOpen}
                 onPress={() => addItem(restaurant, item)}
               >
-                <Text style={styles.addBtnText}>+ Ajouter</Text>
+                <Text style={styles.addBtnText}>{isOpen ? '+ Ajouter' : 'Fermé'}</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -103,16 +116,32 @@ export default function RestaurantScreen({ route, navigation }) {
 
   return (
     <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <View style={styles.banner}>
-        <Text style={styles.restName}>{restaurant.name}</Text>
-        <Text style={styles.restMeta}>
-          {restaurant.address || 'Aïn Beïda'} • Livraison {formatDZD(restaurant.deliveryFee ?? 200)}
-        </Text>
+      <View style={styles.bannerWrap}>
+        <Image source={{ uri: bannerUri }} style={styles.bannerImage} resizeMode="cover" />
+        <View style={styles.bannerScrim} />
+        <View style={styles.bannerContent}>
+          <View style={styles.badgesRow}>
+            <View style={[styles.statusPill, isOpen ? styles.openPill : styles.closedPill]}>
+              <Text style={[styles.statusPillText, !isOpen && styles.closedPillText]}>
+                {isOpen ? 'Ouvert' : 'Fermé'}
+              </Text>
+            </View>
+            {isPartner ? (
+              <View style={styles.partnerPill}>
+                <Text style={styles.partnerPillText}>Partenaire</Text>
+              </View>
+            ) : null}
+          </View>
+          <Text style={styles.restName}>{restaurant.name}</Text>
+          <Text style={styles.restMeta}>
+            {landmark} • Livraison {formatDZD(restaurant.deliveryFee ?? 200)}
+          </Text>
+        </View>
       </View>
 
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator size="large" color="#15803D" />
+          <ActivityIndicator size="large" color="#EA580C" />
         </View>
       ) : (
         <FlatList
@@ -140,7 +169,7 @@ export default function RestaurantScreen({ route, navigation }) {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => fetchMenu(true)}
-              colors={['#15803D']}
+              colors={['#EA580C']}
             />
           }
         />
@@ -160,21 +189,31 @@ export default function RestaurantScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F3F4F6' },
+  safe: { flex: 1, backgroundColor: '#FAFAFA' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  banner: {
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+  bannerWrap: { height: 152, width: '100%', position: 'relative', backgroundColor: '#1F2937' },
+  bannerImage: { width: '100%', height: '100%' },
+  bannerScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(17, 24, 39, 0.48)' },
+  bannerContent: { position: 'absolute', left: 16, right: 16, bottom: 14 },
+  badgesRow: { flexDirection: 'row', gap: 8, marginBottom: 6 },
+  statusPill: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999 },
+  openPill: { backgroundColor: '#DCFCE7' },
+  closedPill: { backgroundColor: '#FEE2E2' },
+  statusPillText: { fontSize: 11, fontWeight: '800', color: '#15803D' },
+  closedPillText: { color: '#B91C1C' },
+  partnerPill: {
+    backgroundColor: 'rgba(234, 88, 12, 0.92)',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
   },
-  restName: { fontSize: 20, fontWeight: '800', color: '#111827' },
-  restMeta: { fontSize: 13, color: '#6B7280', marginTop: 2 },
+  partnerPillText: { fontSize: 11, fontWeight: '700', color: '#FFFFFF' },
+  restName: { fontSize: 21, fontWeight: '800', color: '#FFFFFF' },
+  restMeta: { fontSize: 12, color: '#F3F4F6', marginTop: 2 },
   list: { padding: 16 },
   itemCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 16,
     padding: 14,
     marginBottom: 10,
     flexDirection: 'row',
@@ -185,7 +224,7 @@ const styles = StyleSheet.create({
   itemName: { fontSize: 16, fontWeight: '700', color: '#111827' },
   itemDesc: { fontSize: 13, color: '#6B7280', marginTop: 3 },
   priceRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
-  itemPrice: { fontSize: 15, fontWeight: '800', color: '#15803D' },
+  itemPrice: { fontSize: 15, fontWeight: '800', color: '#EA580C' },
   prepText: { fontSize: 12, color: '#6B7280' },
   unavailText: { fontSize: 12, color: '#B91C1C', fontWeight: '600' },
   qtyControl: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -193,19 +232,19 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 8,
-    backgroundColor: '#DCFCE7',
+    backgroundColor: '#FFEDD5',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  qtyBtnAdd: { backgroundColor: '#15803D' },
+  qtyBtnAdd: { backgroundColor: '#EA580C' },
   qtyText: { fontSize: 15, fontWeight: '700', color: '#111827', minWidth: 18, textAlign: 'center' },
   addBtn: {
-    backgroundColor: '#DCFCE7',
+    backgroundColor: '#FFEDD5',
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 10,
   },
-  addBtnText: { color: '#15803D', fontWeight: '700', fontSize: 13 },
+  addBtnText: { color: '#EA580C', fontWeight: '700', fontSize: 13 },
   errorBox: { backgroundColor: '#FEE2E2', padding: 12, borderRadius: 10, marginBottom: 12 },
   errorText: { color: '#B91C1C', fontSize: 13 },
   cartBar: {
@@ -213,16 +252,16 @@ const styles = StyleSheet.create({
     left: 16,
     right: 16,
     bottom: 20,
-    backgroundColor: '#15803D',
-    borderRadius: 14,
+    backgroundColor: '#EA580C',
+    borderRadius: 16,
     paddingHorizontal: 16,
     paddingVertical: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    elevation: 5,
+    elevation: 6,
   },
   cartCount: {
-    backgroundColor: 'rgba(255,255,255,0.22)',
+    backgroundColor: 'rgba(255,255,255,0.24)',
     width: 28,
     height: 28,
     borderRadius: 14,

@@ -1,6 +1,10 @@
 import React, { createContext, useContext, useMemo, useState } from 'react';
 import { Alert } from 'react-native';
 
+const SERVICE_FEE_RATE = 0.1;
+const SERVICE_FEE_CAP = 250;
+const DEFAULT_DELIVERY_FEE = 200;
+
 const CartContext = createContext(null);
 
 export function CartProvider({ children }) {
@@ -75,12 +79,22 @@ export function CartProvider({ children }) {
       (sum, entry) => sum + Number(entry.menuItem.price || 0) * entry.quantity,
       0
     );
-    const deliveryFee = items.length > 0 ? Number(restaurant?.deliveryFee ?? 200) : 0;
+    const serviceFee =
+      items.length > 0 ? Math.min(Math.round(subtotal * SERVICE_FEE_RATE), SERVICE_FEE_CAP) : 0;
+    const rawDelivery = Number(restaurant?.deliveryFee ?? DEFAULT_DELIVERY_FEE);
+    const deliveryFee =
+      items.length > 0
+        ? Number.isFinite(rawDelivery) && rawDelivery > 0
+          ? rawDelivery
+          : DEFAULT_DELIVERY_FEE
+        : 0;
+
     return {
       totalItems,
       subtotal,
+      serviceFee,
       deliveryFee,
-      total: subtotal + deliveryFee,
+      total: subtotal + serviceFee + deliveryFee,
     };
   }, [items, restaurant]);
 
