@@ -35,6 +35,27 @@ function getValidCoords(location) {
   return [lng, lat];
 }
 
+function mergeOrderSafe(prevOrder, updatedOrder, fallbackPatch = {}) {
+  if (!updatedOrder) return { ...prevOrder, ...fallbackPatch };
+  return {
+    ...prevOrder,
+    ...updatedOrder,
+    customer:
+      updatedOrder.customer && typeof updatedOrder.customer === 'object'
+        ? updatedOrder.customer
+        : prevOrder.customer,
+    restaurant:
+      updatedOrder.restaurant && typeof updatedOrder.restaurant === 'object'
+        ? updatedOrder.restaurant
+        : prevOrder.restaurant,
+    driver:
+      updatedOrder.driver && typeof updatedOrder.driver === 'object'
+        ? updatedOrder.driver
+        : prevOrder.driver,
+    ...fallbackPatch,
+  };
+}
+
 export default function OpsScreen({ navigation }) {
   const { user, refreshUser } = useAuth();
   const role = user?.role;
@@ -76,7 +97,6 @@ export default function OpsScreen({ navigation }) {
     [refreshUser]
   );
 
-  // Join socket room for each active order so room broadcasts arrive live
   useEffect(() => {
     orders.forEach((ord) => {
       const id = ord._id || ord.id;
@@ -130,25 +150,39 @@ export default function OpsScreen({ navigation }) {
 
   const openInMaps = async (location, fallbackQuery) => {
     const coords = getValidCoords(location);
+    const query = String(fallbackQuery || '').trim();
     const url = coords
       ? `https://www.google.com/maps/search/?api=1&query=${coords[1]},${coords[0]}`
       : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-          `${fallbackQuery || 'Aïn Beïda'}, Algérie`
+          query ? `${query}, Algérie` : 'Algérie'
         )}`;
 
     try {
       await Linking.openURL(url);
     } catch {
-      Alert.alert('Erreur', 'Impossible d’ouvrir Google Maps.');
+      Alert.alert(
+        'Erreur',
+        'Impossible d’ouvrir Google Maps.\nتعذر فتح خرائط Google.'
+      );
     }
   };
 
   const callPhone = async (phoneNumber) => {
-    if (!phoneNumber) return;
+    const cleaned = String(phoneNumber || '').replace(/\s+/g, '');
+    if (!cleaned) {
+      Alert.alert(
+        'Numéro indisponible',
+        'Aucun numéro de téléphone enregistré.\nلا يوجد رقم هاتف مسجّل.'
+      );
+      return;
+    }
     try {
-      await Linking.openURL(`tel:${phoneNumber}`);
+      await Linking.openURL(`tel:${cleaned}`);
     } catch {
-      Alert.alert('Erreur', 'Impossible de lancer l’appel.');
+      Alert.alert(
+        'Erreur',
+        'Impossible de lancer l’appel.\nتعذر إجراء المكالمة.'
+      );
     }
   };
 
@@ -161,7 +195,7 @@ export default function OpsScreen({ navigation }) {
       setOrders((prev) =>
         prev.map((o) =>
           String(o._id || o.id) === String(orderId)
-            ? { ...o, ...(updated || {}), status: 'PREPARING', driver: driverId }
+            ? mergeOrderSafe(o, updated, { status: 'PREPARING' })
             : o
         )
       );
@@ -184,7 +218,7 @@ export default function OpsScreen({ navigation }) {
       setOrders((prev) =>
         prev.map((o) =>
           String(o._id || o.id) === String(orderId)
-            ? { ...o, ...(updated || {}), status }
+            ? mergeOrderSafe(o, updated, { status })
             : o
         )
       );
@@ -215,14 +249,20 @@ export default function OpsScreen({ navigation }) {
         : NEXT_COURIER_ACTION[item.status];
     const isBusy = updatingId === orderId;
 
-    const restAddress =
-      item.restaurant?.addressDetails?.streetOrLandmark ||
-      item.restaurant?.name ||
-      'Aïn Beïda';
+    const restAddress = [
+      item.restaurant?.addressDetails?.streetOrLandmark || item.restaurant?.name,
+      item.restaurant?.addressDetails?.city,
+    ]
+      .filter(Boolean)
+      .join(', ');
+
     const customerAddress = formatAddress(item.deliveryAddress);
     const hasCustomerExactGps = Boolean(item.deliveryAddress?.isExactGps);
-    const customerPhone = item.customer?.phone;
-    const restPhone = item.restaurant?.phone;
+    const customerName =
+      item.customer?.fullName || item.customer?.name || 'Client';
+    const customerPhone = item.customer?.phone || '';
+    const restPhone =
+      item.restaurant?.phone || item.restaurant?.owner?.phone || '';
 
     return (
       <View style={styles.card}>
@@ -258,6 +298,17 @@ export default function OpsScreen({ navigation }) {
           <Text style={styles.noteText}>📝 {item.notes}</Text>
         ) : null}
 
+        {/* Customer info line */}
+        {activeTab === 'courier' && (
+          <View style={styles.clientRow}>
+            <Ionicons name="person-outline" size={14} color="#374151" />
+            <Text style={styles.clientText}>
+              {customerName}
+              {customerPhone ? ` • ${customerPhone}` : ''}
+            </Text>
+          </View>
+        )}
+
         {item.deliveryAddress ? (
           <View style={styles.addressRow}>
             <Ionicons name="location-outline" size={14} color="#6B7280" />
@@ -272,44 +323,62 @@ export default function OpsScreen({ navigation }) {
           </View>
         ) : null}
 
+        {/* Courier Navigation & Call Buttons */}
         {activeTab === 'courier' && (
-          <View style={styles.navRow}>
-            <TouchableOpacity
-              style={styles.mapBtn}
-              onPress={() =>
-                openInMaps(item.restaurant?.location, restAddress)
-              }
-            >
-              <Ionicons name="restaurant-outline" size={14} color="#EA580C" />
-              <Text style={styles.mapBtnText}>Maps Resto</Text>
-            </TouchableOpacity>
+          <View style={styles.courierTools}>
+            <Text style={styles.arToolsHint}>
+              استعمل Maps للوصول للمطعم والزبون، أو اتصل بهما مباشرة
+            </Text>
 
-            <TouchableOpacity
-              style={[styles.mapBtn, styles.mapBtnClient]}
-              onPress={() =>
-                openInMaps(item.deliveryAddress?.location, customerAddress)
-              }
-            >
-              <Ionicons name="navigate-outline" size={14} color="#15803D" />
-              <Text style={[styles.mapBtnText, { color: '#15803D' }]}>
-                Maps Client
-              </Text>
-            </TouchableOpacity>
-
-            {customerPhone || restPhone ? (
+            <View style={styles.navRow}>
               <TouchableOpacity
-                style={styles.callBtn}
+                style={styles.mapBtn}
                 onPress={() =>
-                  callPhone(
-                    ['PICKED_UP', 'ARRIVED'].includes(item.status)
-                      ? customerPhone || restPhone
-                      : restPhone || customerPhone
-                  )
+                  openInMaps(item.restaurant?.location, restAddress)
                 }
               >
-                <Ionicons name="call-outline" size={15} color="#1D4ED8" />
+                <Ionicons name="restaurant-outline" size={14} color="#EA580C" />
+                <Text style={styles.mapBtnText}>Maps Resto</Text>
               </TouchableOpacity>
-            ) : null}
+
+              <TouchableOpacity
+                style={[styles.mapBtn, styles.mapBtnClient]}
+                onPress={() =>
+                  openInMaps(item.deliveryAddress?.location, customerAddress)
+                }
+              >
+                <Ionicons name="navigate-outline" size={14} color="#15803D" />
+                <Text style={[styles.mapBtnText, { color: '#15803D' }]}>
+                  Maps Client
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.navRow}>
+              <TouchableOpacity
+                style={[
+                  styles.callBtnClient,
+                  !customerPhone && { opacity: 0.5 },
+                ]}
+                onPress={() => callPhone(customerPhone)}
+                disabled={!customerPhone}
+              >
+                <Ionicons name="call" size={15} color="#FFFFFF" />
+                <Text style={styles.callBtnClientText}>
+                  Appeler Client{customerPhone ? ` (${customerPhone})` : ''}
+                </Text>
+              </TouchableOpacity>
+
+              {restPhone ? (
+                <TouchableOpacity
+                  style={styles.callBtnResto}
+                  onPress={() => callPhone(restPhone)}
+                >
+                  <Ionicons name="call-outline" size={15} color="#1D4ED8" />
+                  <Text style={styles.callBtnRestoText}>Resto</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
           </View>
         )}
 
@@ -318,15 +387,25 @@ export default function OpsScreen({ navigation }) {
         </Text>
 
         {activeTab === 'kitchen' && item.status === 'PLACED' && (
-          <Text style={styles.waitHint}>
-            La cuisine démarrera dès qu’un livreur accepte la course.
-          </Text>
+          <View style={styles.waitBox}>
+            <Text style={styles.waitHint}>
+              La cuisine démarrera dès qu’un livreur accepte la course.
+            </Text>
+            <Text style={styles.waitHintAr}>
+              انتظر قبول الموصل قبل البدء في تحضير الطلب.
+            </Text>
+          </View>
         )}
 
         {activeTab === 'courier' && item.status === 'PREPARING' && (
-          <Text style={styles.waitHint}>
-            Course acceptée — rendez-vous au restaurant pendant la préparation.
-          </Text>
+          <View style={styles.waitBox}>
+            <Text style={styles.waitHint}>
+              Course acceptée — rendez-vous au restaurant pendant la préparation.
+            </Text>
+            <Text style={styles.waitHintAr}>
+              تم قبول الطلب — توجه إلى المطعم أثناء التحضير.
+            </Text>
+          </View>
         )}
 
         <View style={styles.actions}>
@@ -357,14 +436,18 @@ export default function OpsScreen({ navigation }) {
               style={styles.cancelBtn}
               disabled={isBusy}
               onPress={() =>
-                Alert.alert('Annuler ?', 'Voulez-vous annuler cette commande ?', [
-                  { text: 'Non', style: 'cancel' },
-                  {
-                    text: 'Oui, annuler',
-                    style: 'destructive',
-                    onPress: () => updateStatus(orderId, 'CANCELLED'),
-                  },
-                ])
+                Alert.alert(
+                  'Annuler ?',
+                  'Voulez-vous annuler cette commande ?\nهل تريد إلغاء هذا الطلب؟',
+                  [
+                    { text: 'Non', style: 'cancel' },
+                    {
+                      text: 'Oui, annuler',
+                      style: 'destructive',
+                      onPress: () => updateStatus(orderId, 'CANCELLED'),
+                    },
+                  ]
+                )
               }
             >
               <Text style={styles.cancelText}>Annuler</Text>
@@ -377,7 +460,6 @@ export default function OpsScreen({ navigation }) {
 
   return (
     <SafeAreaView style={styles.safe} edges={['bottom']}>
-      {/* Only Admin sees both tabs; owners & couriers are role-locked */}
       {isAdmin && (
         <View style={styles.segmentWrap}>
           <View style={styles.segment}>
@@ -439,11 +521,16 @@ export default function OpsScreen({ navigation }) {
           renderItem={renderOrder}
           contentContainerStyle={styles.list}
           ListEmptyComponent={
-            <View style={styles.center}>
-              <Text style={{ color: '#6B7280', marginTop: 40 }}>
+            <View style={styles.emptyWrap}>
+              <Text style={styles.emptyText}>
                 {activeTab === 'kitchen'
                   ? 'Aucune commande en attente en cuisine.'
                   : 'Aucune commande disponible pour livraison.'}
+              </Text>
+              <Text style={styles.emptyAr}>
+                {activeTab === 'kitchen'
+                  ? 'لا توجد طلبات جديدة للمطبخ حالياً.'
+                  : 'لا توجد طلبات توصيل متاحة حالياً.'}
               </Text>
             </View>
           }
@@ -463,6 +550,9 @@ export default function OpsScreen({ navigation }) {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#F3F4F6' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  emptyWrap: { alignItems: 'center', marginTop: 48, paddingHorizontal: 20 },
+  emptyText: { color: '#6B7280', fontSize: 14, textAlign: 'center' },
+  emptyAr: { color: '#9CA3AF', fontSize: 13, marginTop: 4, textAlign: 'center' },
   segmentWrap: {
     backgroundColor: '#FFFFFF',
     padding: 12,
@@ -520,11 +610,18 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     marginTop: 6,
   },
-  addressRow: {
+  clientRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     marginTop: 8,
+  },
+  clientText: { fontSize: 13, fontWeight: '700', color: '#111827' },
+  addressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 5,
   },
   address: { flex: 1, fontSize: 12.5, color: '#4B5563' },
   gpsPill: {
@@ -534,12 +631,9 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   gpsPillText: { fontSize: 10.5, fontWeight: '800', color: '#15803D' },
-  navRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 10,
-  },
+  courierTools: { gap: 8, marginTop: 10 },
+  arToolsHint: { fontSize: 11.5, color: '#6B7280' },
+  navRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   mapBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -557,27 +651,53 @@ const styles = StyleSheet.create({
     borderColor: '#86EFAC',
   },
   mapBtnText: { fontSize: 12, fontWeight: '700', color: '#EA580C' },
-  callBtn: {
-    width: 36,
-    height: 36,
+  callBtnClient: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#1D4ED8',
+    paddingVertical: 9,
     borderRadius: 9,
+  },
+  callBtnClientText: { fontSize: 12.5, fontWeight: '700', color: '#FFFFFF' },
+  callBtnResto: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
     backgroundColor: '#EFF6FF',
     borderWidth: 1,
     borderColor: '#BFDBFE',
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 9,
   },
+  callBtnRestoText: { fontSize: 12, fontWeight: '700', color: '#1D4ED8' },
   totalText: {
     fontSize: 14,
     fontWeight: '700',
     color: '#111827',
     marginTop: 10,
   },
+  waitBox: {
+    backgroundColor: '#FFFBEB',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginTop: 8,
+  },
   waitHint: {
     fontSize: 12,
     color: '#B45309',
-    marginTop: 8,
     fontStyle: 'italic',
+  },
+  waitHintAr: {
+    fontSize: 12,
+    color: '#92400E',
+    marginTop: 2,
+    fontWeight: '600',
   },
   actions: { flexDirection: 'row', gap: 8, marginTop: 12 },
   actionBtn: {

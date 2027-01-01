@@ -1,22 +1,37 @@
 {
   "expo": {
-    "name": "delivery-mobile",
-    "slug": "delivery-mobile",
+    "name": "Fort4Food",
+    "slug": "fort4food",
+    "scheme": "fort4food",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.fort4food.app"
     },
     "android": {
+      "package": "com.fort4food.app",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ],
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#EA580C",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       }
     },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Fort4Food utilise votre position pour afficher les restaurants près de chez vous."
+        }
+      ]
+    ],
     "web": {
       "favicon": "./assets/favicon.png"
     }

@@ -20,8 +20,14 @@ import { formatDZD } from '../utils/orderStatus';
 const ORANGE = '#EA580C';
 const SERVICE_FEE_RATE = 0.1;
 const SERVICE_FEE_CAP = 250;
-const DEFAULT_DELIVERY_FEE = 200;
-const DEFAULT_COORDS = [7.3928, 35.7964]; // Aïn Beïda [lng, lat]
+const FLAT_DELIVERY_FEE = 200;
+const PLUS_CODE_REGEX = /^[A-Z0-9]{4}\+[A-Z0-9]{2,3}(\s|$)/i;
+
+function cleanPlacePart(value) {
+  const s = String(value || '').trim();
+  if (!s || PLUS_CODE_REGEX.test(s)) return '';
+  return s;
+}
 
 export default function CartScreen({ navigation }) {
   const { user } = useAuth();
@@ -32,11 +38,11 @@ export default function CartScreen({ navigation }) {
     decrementItem,
     clearCart,
     subtotal,
-    deliveryFee,
   } = useCart();
 
   const [addressLabel, setAddressLabel] = useState('Maison');
   const [landmark, setLandmark] = useState('');
+  const [detectedCity, setDetectedCity] = useState('');
   const [coords, setCoords] = useState(null); // [longitude, latitude]
   const [locating, setLocating] = useState(false);
   const [notes, setNotes] = useState('');
@@ -46,19 +52,16 @@ export default function CartScreen({ navigation }) {
     const safeSubtotal = Number(subtotal) || 0;
     const rawFee = Math.round(safeSubtotal * SERVICE_FEE_RATE);
     const serviceFee = Math.min(rawFee, SERVICE_FEE_CAP);
-    const safeDelivery =
-      Number.isFinite(Number(deliveryFee)) && Number(deliveryFee) > 0
-        ? Number(deliveryFee)
-        : DEFAULT_DELIVERY_FEE;
-    const totalAmount = safeSubtotal + serviceFee + safeDelivery;
+    const deliveryFee = FLAT_DELIVERY_FEE;
+    const totalAmount = safeSubtotal + serviceFee + deliveryFee;
 
     return {
       subtotal: safeSubtotal,
       serviceFee,
-      deliveryFee: safeDelivery,
+      deliveryFee,
       totalAmount,
     };
-  }, [subtotal, deliveryFee]);
+  }, [subtotal]);
 
   const handleDetectGPS = async () => {
     try {
@@ -67,7 +70,7 @@ export default function CartScreen({ navigation }) {
       if (status !== 'granted') {
         Alert.alert(
           'GPS désactivé',
-          'Autorisez la localisation pour que le livreur trouve votre porte facilement.'
+          'Autorisez la localisation pour que le livreur trouve votre porte facilement.\nيرجى تفعيل الموقع (GPS) حتى يصل إليك الموصل بسهولة.'
         );
         return;
       }
@@ -79,27 +82,35 @@ export default function CartScreen({ navigation }) {
       const { latitude, longitude } = pos.coords;
       setCoords([longitude, latitude]);
 
-      if (!landmark.trim()) {
-        try {
-          const places = await Location.reverseGeocodeAsync({
-            latitude,
-            longitude,
-          });
-          const place = places?.[0];
-          if (place) {
-            const parts = [place.street, place.district, place.name].filter(Boolean);
+      try {
+        const places = await Location.reverseGeocodeAsync({
+          latitude,
+          longitude,
+        });
+        const place = places?.[0];
+        if (place) {
+          const cityPart =
+            cleanPlacePart(place.city) || cleanPlacePart(place.subregion);
+          if (cityPart) setDetectedCity(cityPart);
+
+          if (!landmark.trim()) {
+            const parts = [
+              cleanPlacePart(place.street),
+              cleanPlacePart(place.district),
+              cleanPlacePart(place.name),
+            ].filter((p, idx, arr) => p && arr.indexOf(p) === idx);
             if (parts.length > 0) {
               setLandmark(parts.slice(0, 2).join(', '));
             }
           }
-        } catch {
-          // Optional reverse geocode
         }
+      } catch {
+        // Optional reverse geocode
       }
     } catch {
       Alert.alert(
         'Position introuvable',
-        'Activez le GPS de votre téléphone et réessayez.'
+        'Activez le GPS de votre téléphone et réessayez.\nفعّل GPS في هاتفك ثم أعد المحاولة.'
       );
     } finally {
       setLocating(false);
@@ -110,6 +121,10 @@ export default function CartScreen({ navigation }) {
     setSubmitting(true);
     try {
       const hasExactGps = Array.isArray(coords) && coords.length === 2;
+      const fallbackCoords = Array.isArray(restaurant?.location?.coordinates)
+        ? restaurant.location.coordinates
+        : undefined;
+
       const payload = {
         restaurant: restaurant._id || restaurant.id,
         items: items.map((entry) => ({
@@ -119,16 +134,21 @@ export default function CartScreen({ navigation }) {
           price: Number(entry.menuItem.price || 0),
         })),
         pricing: {
-          deliveryFee: pricingBreakdown.deliveryFee,
+          deliveryFee: FLAT_DELIVERY_FEE,
         },
         deliveryAddress: {
           label: addressLabel.trim() || 'Maison',
           landmark: landmark.trim(),
+          city: detectedCity || restaurant?.addressDetails?.city || '',
           isExactGps: hasExactGps,
-          location: {
-            type: 'Point',
-            coordinates: hasExactGps ? coords : DEFAULT_COORDS,
-          },
+          ...(hasExactGps || fallbackCoords
+            ? {
+                location: {
+                  type: 'Point',
+                  coordinates: hasExactGps ? coords : fallbackCoords,
+                },
+              }
+            : {}),
         },
         notes: notes.trim(),
         payment: { method: 'COD' },
@@ -141,7 +161,7 @@ export default function CartScreen({ navigation }) {
       clearCart();
       Alert.alert(
         'Succès !',
-        'Commande envoyée. La cuisine démarrera dès qu’un livreur accepte la course.',
+        'Commande envoyée. La cuisine démarrera dès qu’un livreur accepte la course.\nتم إرسال طلبك بنجاح، سيبدأ التحضير فور قبول الموصل.',
         [
           {
             text: 'Suivre',
@@ -167,7 +187,7 @@ export default function CartScreen({ navigation }) {
     if (!landmark.trim()) {
       Alert.alert(
         'Adresse requise',
-        'Indiquez un repère / quartier (ou utilisez le bouton GPS).'
+        'Indiquez un repère / quartier (ou utilisez le bouton GPS).\nيرجى كتابة اسم الحي أو معلم قريب منك (أو الضغط على زر GPS).'
       );
       return;
     }
@@ -175,7 +195,7 @@ export default function CartScreen({ navigation }) {
     if (!user) {
       Alert.alert(
         'Connexion requise',
-        'Connectez-vous pour finaliser votre commande. Votre panier est conservé.',
+        'Connectez-vous pour finaliser votre commande. Votre panier est conservé.\nسجّل الدخول لإتمام الطلب، ستبقى سلتك محفوظة.',
         [
           { text: 'Annuler', style: 'cancel' },
           { text: 'Se connecter', onPress: () => navigation.navigate('Login') },
@@ -192,6 +212,9 @@ export default function CartScreen({ navigation }) {
       <SafeAreaView style={styles.empty}>
         <Ionicons name="cart-outline" size={48} color="#9CA3AF" />
         <Text style={styles.emptyTitle}>Votre panier est vide</Text>
+        <Text style={styles.emptyAr}>
+          سلتك فارغة حالياً — اختر مطعماً للطلب
+        </Text>
         <TouchableOpacity
           style={styles.backBtn}
           onPress={() => navigation.navigate('Home')}
@@ -241,7 +264,7 @@ export default function CartScreen({ navigation }) {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Livraison</Text>
+          <Text style={styles.sectionTitle}>Livraison • التوصيل</Text>
 
           <TouchableOpacity
             style={[styles.gpsBtn, coords && styles.gpsBtnSuccess]}
@@ -267,8 +290,18 @@ export default function CartScreen({ navigation }) {
                   </Text>
                   <Text style={styles.gpsSub}>
                     {coords
-                      ? `${coords[1].toFixed(5)}, ${coords[0].toFixed(5)} • Appuyer pour actualiser`
+                      ? `${detectedCity || 'Position capturée'} • Appuyer pour actualiser`
                       : 'Recommandé pour guider le livreur sur Maps'}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.gpsAr,
+                      coords && { color: '#15803D' },
+                    ]}
+                  >
+                    {coords
+                      ? 'تم تحديد موقعك بدقة • اضغط هنا للتحديث'
+                      : 'اضغط هنا لتحديد موقعك بدقة حتى يجدك الموصل بسهولة'}
                   </Text>
                 </View>
               </>
@@ -283,6 +316,9 @@ export default function CartScreen({ navigation }) {
           />
 
           <Text style={styles.label}>Repère / quartier *</Text>
+          <Text style={styles.arFieldHint}>
+            اكتب اسم الحي أو معلم معروف قريب من منزلك
+          </Text>
           <TextInput
             style={styles.input}
             value={landmark}
@@ -294,6 +330,9 @@ export default function CartScreen({ navigation }) {
           <Text style={styles.label}>
             Note pour la cuisine / livreur (optionnel)
           </Text>
+          <Text style={styles.arFieldHint}>
+            أضف ملاحظة للمطبخ أو للموصل (اختياري)
+          </Text>
           <TextInput
             style={styles.input}
             value={notes}
@@ -304,9 +343,14 @@ export default function CartScreen({ navigation }) {
 
           <View style={styles.codBox}>
             <Ionicons name="cash-outline" size={18} color="#15803D" />
-            <Text style={styles.codText}>
-              Paiement à la livraison (Espèces)
-            </Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.codText}>
+                Paiement à la livraison (Espèces)
+              </Text>
+              <Text style={styles.codAr}>
+                الدفع نقداً عند الاستلام • يبدأ التحضير فور قبول الموصل
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -369,12 +413,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#FAFAFA',
+    paddingHorizontal: 20,
   },
   emptyTitle: {
     fontSize: 16,
     fontWeight: '700',
     color: '#374151',
     marginTop: 10,
+  },
+  emptyAr: {
+    fontSize: 13,
+    color: '#6B7280',
+    marginTop: 4,
+    textAlign: 'center',
   },
   backBtn: {
     marginTop: 16,
@@ -439,12 +490,18 @@ const styles = StyleSheet.create({
   gpsTitle: { fontSize: 14, fontWeight: '800', color: ORANGE },
   gpsTitleSuccess: { color: '#15803D' },
   gpsSub: { fontSize: 11.5, color: '#6B7280', marginTop: 2 },
+  gpsAr: { fontSize: 12, color: '#9A3412', fontWeight: '600', marginTop: 3 },
   label: {
     fontSize: 13,
     fontWeight: '600',
     color: '#374151',
+    marginBottom: 4,
+    marginTop: 10,
+  },
+  arFieldHint: {
+    fontSize: 11.5,
+    color: '#6B7280',
     marginBottom: 6,
-    marginTop: 8,
   },
   input: {
     borderWidth: 1,
@@ -466,6 +523,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   codText: { color: '#15803D', fontWeight: '700', fontSize: 13 },
+  codAr: { color: '#166534', fontSize: 11.5, marginTop: 2 },
   sumRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

@@ -2,9 +2,14 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  I18nManager,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -12,6 +17,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
+import { api } from './src/config/api';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { CartProvider } from './src/context/CartContext';
 
@@ -23,6 +29,10 @@ import OrderScreen from './src/screens/OrderScreen';
 import OpsScreen from './src/screens/OpsScreen';
 import AdminScreen from './src/screens/AdminScreen';
 import RestaurantSetupScreen from './src/screens/RestaurantSetupScreen';
+
+// Keep layout consistent (prevents Android auto-mirroring French UI on Arabic phones)
+I18nManager.allowRTL(false);
+I18nManager.forceRTL(false);
 
 const Stack = createNativeStackNavigator();
 
@@ -52,6 +62,129 @@ function LogoutButton() {
   );
 }
 
+function ForceChangePasswordScreen() {
+  const { refreshUser, logout } = useAuth();
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleSave = async () => {
+    setError('');
+    if (newPassword.length < 6) {
+      setError(
+        'Le mot de passe doit contenir au moins 6 caractères.\nيجب أن تتكون كلمة المرور من 6 أحرف أو أرقام على الأقل.'
+      );
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError(
+        'Les deux mots de passe ne correspondent pas.\nكلمتا المرور غير متطابقتين.'
+      );
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await api.post('/auth/change-password', { newPassword });
+      await refreshUser?.();
+      Alert.alert(
+        'Mot de passe mis à jour',
+        'Votre nouveau mot de passe a été enregistré.\nتم حفظ كلمة المرور الجديدة بنجاح.'
+      );
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+          err.message ||
+          'Impossible de modifier le mot de passe.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={pendingStyles.safe} edges={['bottom']}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={pendingStyles.card}>
+            <Text style={pendingStyles.emoji}>🔐</Text>
+            <Text style={pendingStyles.title}>Nouveau mot de passe</Text>
+            <Text style={pendingStyles.subtitle}>
+              Pour sécuriser votre compte Fort4Food, choisissez un nouveau mot de
+              passe personnel avant de continuer.
+            </Text>
+            <Text style={pendingStyles.arHint}>
+              لحماية حسابك، يرجى اختيار كلمة مرور جديدة خاصة بك (6 أحرف أو أرقام على
+              الأقل) قبل المتابعة.
+            </Text>
+
+            <Text style={pendingStyles.inputLabel}>
+              Nouveau mot de passe • كلمة المرور الجديدة
+            </Text>
+            <TextInput
+              style={pendingStyles.input}
+              placeholder="Minimum 6 caractères"
+              secureTextEntry
+              value={newPassword}
+              onChangeText={(v) => {
+                setNewPassword(v);
+                if (error) setError('');
+              }}
+            />
+
+            <Text style={pendingStyles.inputLabel}>
+              Confirmer • تأكيد كلمة المرور
+            </Text>
+            <TextInput
+              style={pendingStyles.input}
+              placeholder="Répétez le mot de passe"
+              secureTextEntry
+              value={confirmPassword}
+              onChangeText={(v) => {
+                setConfirmPassword(v);
+                if (error) setError('');
+              }}
+            />
+
+            {error ? (
+              <Text style={pendingStyles.errorText}>{error}</Text>
+            ) : null}
+
+            <TouchableOpacity
+              style={[
+                pendingStyles.primaryBtn,
+                { marginTop: 14 },
+                saving && { opacity: 0.7 },
+              ]}
+              onPress={handleSave}
+              disabled={saving}
+            >
+              {saving ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={pendingStyles.primaryBtnText}>
+                  Enregistrer le mot de passe
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity style={pendingStyles.secondaryBtn} onPress={logout}>
+              <Text style={pendingStyles.secondaryBtnText}>Se déconnecter</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
 function CourierPendingScreen() {
   const { user, refreshUser, logout } = useAuth();
   const [checking, setChecking] = useState(false);
@@ -63,7 +196,7 @@ function CourierPendingScreen() {
       if (!fresh?.isApproved) {
         Alert.alert(
           'Toujours en attente',
-          'Votre compte livreur n’a pas encore été validé par l’administrateur.'
+          'Votre compte livreur n’a pas encore été validé par l’administrateur.\nحسابك قيد المراجعة من الإدارة، يرجى المحاولة لاحقاً.'
         );
       }
     } catch (err) {
@@ -84,9 +217,13 @@ function CourierPendingScreen() {
         <Text style={pendingStyles.emoji}>⏳</Text>
         <Text style={pendingStyles.title}>En attente de validation</Text>
         <Text style={pendingStyles.subtitle}>
-          Merci ! Votre inscription livreur a bien été enregistrée.
+          Merci ! Votre inscription livreur Fort4Food a bien été enregistrée.
           L’administrateur doit valider votre compte avant que vous puissiez
-          recevoir des courses à Aïn Beïda.
+          recevoir des courses.
+        </Text>
+        <Text style={pendingStyles.arHint}>
+          حسابك كموصل قيد المراجعة من الإدارة، اضغط على « Actualiser le statut »
+          للتحقق بعد التفعيل.
         </Text>
 
         <View style={pendingStyles.infoBox}>
@@ -123,6 +260,7 @@ function RootNavigator() {
   const role = user?.role;
   const isCourier = ['courier', 'driver'].includes(role);
   const isCourierApproved = user?.isApproved === true;
+  const mustChangePassword = Boolean(user?.mustChangePassword);
 
   if (loading) {
     return (
@@ -142,115 +280,129 @@ function RootNavigator() {
   return (
     <NavigationContainer>
       <Stack.Navigator screenOptions={SHARED_HEADER_OPTIONS}>
-        {/* 1. RESTAURANT OWNER: Only shop setup + incoming commands (no HomeScreen) */}
-        {role === 'restaurant_owner' && (
-          <>
-            <Stack.Screen
-              name="RestaurantSetup"
-              component={RestaurantSetupScreen}
-              options={{ headerShown: false }}
-            />
-            <Stack.Screen
-              name="Ops"
-              component={OpsScreen}
-              options={{
-                title: 'Commandes',
-                headerRight: () => <LogoutButton />,
-              }}
-            />
-          </>
-        )}
-
-        {/* 2. COURIER / DRIVER: Pending screen until Admin approves, then delivery offers */}
-        {isCourier && !isCourierApproved && (
+        {/* 0. FORCED PASSWORD CHANGE (after Admin reset) */}
+        {user && mustChangePassword ? (
           <Stack.Screen
-            name="CourierPending"
-            component={CourierPendingScreen}
+            name="ForceChangePassword"
+            component={ForceChangePasswordScreen}
             options={{
-              title: 'Compte livreur',
+              title: 'Sécurité du compte',
               headerRight: () => <LogoutButton />,
             }}
           />
-        )}
-
-        {isCourier && isCourierApproved && (
-          <Stack.Screen
-            name="Ops"
-            component={OpsScreen}
-            options={{
-              title: 'Offres de livraison',
-              headerRight: () => <LogoutButton />,
-            }}
-          />
-        )}
-
-        {/* 3. ADMIN: AdminScreen + Ops + Order + RestaurantSetup */}
-        {role === 'admin' && (
+        ) : (
           <>
-            <Stack.Screen
-              name="Admin"
-              component={AdminScreen}
-              options={{
-                title: 'Administration',
-                headerRight: () => <LogoutButton />,
-              }}
-            />
-            <Stack.Screen
-              name="Ops"
-              component={OpsScreen}
-              options={{
-                title: 'Cuisine & Livreur',
-                headerRight: () => <LogoutButton />,
-              }}
-            />
-            <Stack.Screen
-              name="Order"
-              component={OrderScreen}
-              options={{ title: 'Suivi de commande' }}
-            />
-            <Stack.Screen
-              name="RestaurantSetup"
-              component={RestaurantSetupScreen}
-              options={{ headerShown: false }}
-            />
-          </>
-        )}
+            {/* 1. RESTAURANT OWNER: Only shop setup + incoming commands */}
+            {role === 'restaurant_owner' && (
+              <>
+                <Stack.Screen
+                  name="RestaurantSetup"
+                  component={RestaurantSetupScreen}
+                  options={{ headerShown: false }}
+                />
+                <Stack.Screen
+                  name="Ops"
+                  component={OpsScreen}
+                  options={{
+                    title: 'Commandes',
+                    headerRight: () => <LogoutButton />,
+                  }}
+                />
+              </>
+            )}
 
-        {/* 4. GUEST & CUSTOMER: Browse HomeScreen -> Restaurant -> Cart -> Order */}
-        {(!user || role === 'customer') && (
-          <>
-            <Stack.Screen
-              name="Home"
-              component={HomeScreen}
-              options={{ headerShown: false }}
-            />
-            <Stack.Screen
-              name="Restaurant"
-              component={RestaurantScreen}
-              options={({ route }) => ({
-                title: route.params?.restaurant?.name || 'Menu',
-              })}
-            />
-            <Stack.Screen
-              name="Cart"
-              component={CartScreen}
-              options={{ title: 'Mon Panier' }}
-            />
-            {user && (
+            {/* 2. COURIER / DRIVER: Pending screen until Admin approves */}
+            {isCourier && !isCourierApproved && (
               <Stack.Screen
-                name="Order"
-                component={OrderScreen}
-                options={{ title: 'Suivi de commande' }}
+                name="CourierPending"
+                component={CourierPendingScreen}
+                options={{
+                  title: 'Compte livreur',
+                  headerRight: () => <LogoutButton />,
+                }}
               />
             )}
-            <Stack.Screen
-              name="Login"
-              component={LoginScreen}
-              options={{
-                title: 'Connexion',
-                presentation: 'modal',
-              }}
-            />
+
+            {isCourier && isCourierApproved && (
+              <Stack.Screen
+                name="Ops"
+                component={OpsScreen}
+                options={{
+                  title: 'Offres de livraison',
+                  headerRight: () => <LogoutButton />,
+                }}
+              />
+            )}
+
+            {/* 3. ADMIN */}
+            {role === 'admin' && (
+              <>
+                <Stack.Screen
+                  name="Admin"
+                  component={AdminScreen}
+                  options={{
+                    title: 'Administration',
+                    headerRight: () => <LogoutButton />,
+                  }}
+                />
+                <Stack.Screen
+                  name="Ops"
+                  component={OpsScreen}
+                  options={{
+                    title: 'Cuisine & Livreur',
+                    headerRight: () => <LogoutButton />,
+                  }}
+                />
+                <Stack.Screen
+                  name="Order"
+                  component={OrderScreen}
+                  options={{ title: 'Suivi de commande' }}
+                />
+                <Stack.Screen
+                  name="RestaurantSetup"
+                  component={RestaurantSetupScreen}
+                  options={{ headerShown: false }}
+                />
+              </>
+            )}
+
+            {/* 4. GUEST & CUSTOMER */}
+            {(!user || role === 'customer') && (
+              <>
+                <Stack.Screen
+                  name="Home"
+                  component={HomeScreen}
+                  options={{ headerShown: false }}
+                />
+                <Stack.Screen
+                  name="Restaurant"
+                  component={RestaurantScreen}
+                  options={({ route }) => ({
+                    title: route.params?.restaurant?.name || 'Menu',
+                  })}
+                />
+                <Stack.Screen
+                  name="Cart"
+                  component={CartScreen}
+                  options={{ title: 'Mon Panier' }}
+                />
+                {user && (
+                  <Stack.Screen
+                    name="Order"
+                    component={OrderScreen}
+                    options={{ title: 'Suivi de commande' }}
+                  />
+                )}
+                <Stack.Screen
+                  name="Login"
+                  component={LoginScreen}
+                  options={{
+                    title: 'Connexion',
+                    presentation: 'modal',
+                  }}
+                />
+              </>
+            )}
           </>
         )}
       </Stack.Navigator>
@@ -298,7 +450,44 @@ const pendingStyles = StyleSheet.create({
     color: '#71717A',
     textAlign: 'center',
     lineHeight: 21,
-    marginBottom: 20,
+    marginBottom: 10,
+  },
+  arHint: {
+    fontSize: 13,
+    color: '#92400E',
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 18,
+  },
+  inputLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#374151',
+    marginBottom: 6,
+    marginTop: 8,
+  },
+  input: {
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: '#111827',
+    backgroundColor: '#FAFAFA',
+  },
+  errorText: {
+    color: '#B91C1C',
+    backgroundColor: '#FEE2E2',
+    padding: 10,
+    borderRadius: 10,
+    fontSize: 12.5,
+    lineHeight: 18,
+    marginTop: 12,
   },
   infoBox: {
     backgroundColor: '#FAFAFA',

@@ -27,7 +27,7 @@ const MUTED = '#71717A';
 const BORDER = '#E4E4E7';
 
 const TOTAL_STEPS = 5;
-const DEFAULT_COORDS = [7.3928, 35.7964]; // Aïn Beïda [longitude, latitude]
+const PLUS_CODE_REGEX = /^[A-Z0-9]{4}\+[A-Z0-9]{2,3}(\s|$)/i;
 
 const SHOP_TYPES = [
   { id: 'Pizzeria', label: '🍕 Pizzeria' },
@@ -52,6 +52,12 @@ const MENU_CATEGORIES = [
   'Desserts',
   'Suppléments',
 ];
+
+function cleanPlacePart(value) {
+  const s = String(value || '').trim();
+  if (!s || PLUS_CODE_REGEX.test(s)) return '';
+  return s;
+}
 
 function safeNavigate(navigation, routeName, params) {
   const state = navigation.getState?.();
@@ -87,7 +93,7 @@ export default function RestaurantSetupScreen({ navigation }) {
   const [customType, setCustomType] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
-  const [city, setCity] = useState('Aïn Beïda');
+  const [city, setCity] = useState('');
   const [coords, setCoords] = useState(null); // [longitude, latitude]
   const [locating, setLocating] = useState(false);
   const [menuItems, setMenuItems] = useState([]);
@@ -119,7 +125,7 @@ export default function RestaurantSetupScreen({ navigation }) {
             ? data.addressDetails
             : data.addressDetails?.streetOrLandmark || data.address || '';
         setAddress(addrText);
-        setCity(data.addressDetails?.city || 'Aïn Beïda');
+        setCity(data.addressDetails?.city || '');
 
         if (
           Array.isArray(data.location?.coordinates) &&
@@ -175,14 +181,14 @@ export default function RestaurantSetupScreen({ navigation }) {
     loadExistingShop();
   }, [loadExistingShop]);
 
-  // --- Shared Photo Picker (returns base64 data URI) ---
+  // --- Shared Photo Picker (strictly returns base64 data URI) ---
   const pickPhotoAsDataUri = async (aspect = [4, 3]) => {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
         Alert.alert(
           'Permission requise',
-          'Autorisez l’accès aux photos pour ajouter une image.'
+          'Autorisez l’accès aux photos pour ajouter une image.\nاسمح بالوصول إلى المعرض لاختيار صورة.'
         );
         return null;
       }
@@ -197,9 +203,14 @@ export default function RestaurantSetupScreen({ navigation }) {
 
       if (!result.canceled && result.assets?.[0]) {
         const asset = result.assets[0];
-        return asset.base64
-          ? `data:image/jpeg;base64,${asset.base64}`
-          : asset.uri;
+        if (!asset.base64) {
+          Alert.alert(
+            'Erreur',
+            'Impossible de lire cette image, essayez une autre photo.\nتعذرت قراءة الصورة، جرّب صورة أخرى.'
+          );
+          return null;
+        }
+        return `data:image/jpeg;base64,${asset.base64}`;
       }
       return null;
     } catch {
@@ -226,7 +237,7 @@ export default function RestaurantSetupScreen({ navigation }) {
       if (status !== 'granted') {
         Alert.alert(
           'GPS désactivé',
-          'Autorisez la localisation pour enregistrer automatiquement la position de votre boutique.'
+          'Autorisez la localisation pour enregistrer automatiquement la ville et la position de votre boutique.\nيرجى تفعيل GPS لتحديد موقع مطعمك تلقائياً.'
         );
         return;
       }
@@ -245,13 +256,19 @@ export default function RestaurantSetupScreen({ navigation }) {
         });
         const place = places?.[0];
         if (place) {
-          if (place.city || place.subregion) {
-            setCity(place.city || place.subregion);
+          const detectedCity =
+            cleanPlacePart(place.city) ||
+            cleanPlacePart(place.subregion) ||
+            cleanPlacePart(place.region);
+          if (detectedCity) {
+            setCity(detectedCity);
           }
           if (!address.trim()) {
-            const parts = [place.street, place.district, place.name].filter(
-              Boolean
-            );
+            const parts = [
+              cleanPlacePart(place.street),
+              cleanPlacePart(place.district),
+              cleanPlacePart(place.name),
+            ].filter((p, idx, arr) => p && arr.indexOf(p) === idx);
             if (parts.length > 0) {
               setAddress(parts.slice(0, 2).join(', '));
             }
@@ -263,7 +280,7 @@ export default function RestaurantSetupScreen({ navigation }) {
     } catch {
       Alert.alert(
         'Position introuvable',
-        'Activez le GPS de votre téléphone et réessayez.'
+        'Activez le GPS de votre téléphone et réessayez.\nفعّل GPS في هاتفك ثم أعد المحاولة.'
       );
     } finally {
       setLocating(false);
@@ -275,25 +292,38 @@ export default function RestaurantSetupScreen({ navigation }) {
     if (step === 1 && !shopName.trim()) {
       Alert.alert(
         'Nom requis',
-        'Écrivez le nom de votre restaurant ou boutique.'
+        'Écrivez le nom de votre restaurant ou boutique.\nاكتب اسم مطعمك أو محلك أولاً.'
       );
       return;
     }
     if (step === 2 && getFinalCategories().length === 0) {
-      Alert.alert('Type requis', 'Choisissez au moins un type de boutique.');
+      Alert.alert(
+        'Type requis',
+        'Choisissez au moins un type de boutique.\nاختر نوعاً واحداً على الأقل.'
+      );
       return;
     }
     if (step === 3) {
-      if (!phone.trim() || !address.trim()) {
+      if (!coords) {
+        Alert.alert(
+          'Position GPS requise',
+          'Appuyez sur « Utiliser ma position GPS » pour que les clients proches et les livreurs trouvent votre boutique.\nاضغط على زر GPS وأنت داخل المطعم لحفظ الموقع.'
+        );
+        return;
+      }
+      if (!phone.trim() || !city.trim() || !address.trim()) {
         Alert.alert(
           'Informations requises',
-          'Entrez votre numéro de téléphone et votre adresse.'
+          'Renseignez le téléphone, la ville et votre adresse.\nيرجى إدخال رقم الهاتف والمدينة والعنوان.'
         );
         return;
       }
     }
     if (step === 4 && menuItems.length === 0) {
-      Alert.alert('Menu vide', 'Ajoutez au moins un article avant de continuer.');
+      Alert.alert(
+        'Menu vide',
+        'Ajoutez au moins un article avant de continuer.\nأضف طبقاً واحداً على الأقل قبل المتابعة.'
+      );
       return;
     }
 
@@ -355,12 +385,15 @@ export default function RestaurantSetupScreen({ navigation }) {
     if (!itemName.trim()) {
       Alert.alert(
         'Nom requis',
-        'Entrez le nom du plat (ex: Pizza, Tacos, Matcha...).'
+        'Entrez le nom du plat (ex: Pizza, Tacos, Matcha...).\nأدخل اسم الطبق أو المشروب.'
       );
       return;
     }
     if (!itemPrice.trim() || isNaN(numericPrice) || numericPrice <= 0) {
-      Alert.alert('Prix requis', 'Entrez un prix valide en DA.');
+      Alert.alert(
+        'Prix requis',
+        'Entrez un prix valide en DA.\nأدخل سعراً صحيحاً بالدينار (دج).'
+      );
       return;
     }
 
@@ -392,19 +425,31 @@ export default function RestaurantSetupScreen({ navigation }) {
   };
 
   const handleDeleteItem = (index) => {
-    Alert.alert('Supprimer', `Retirer "${menuItems[index].name}" du menu ?`, [
-      { text: 'Annuler', style: 'cancel' },
-      {
-        text: 'Supprimer',
-        style: 'destructive',
-        onPress: () =>
-          setMenuItems((prev) => prev.filter((_, idx) => idx !== index)),
-      },
-    ]);
+    Alert.alert(
+      'Supprimer',
+      `Retirer "${menuItems[index].name}" du menu ?\nهل تريد حذف هذا الطبق من القائمة؟`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Supprimer',
+          style: 'destructive',
+          onPress: () =>
+            setMenuItems((prev) => prev.filter((_, idx) => idx !== index)),
+        },
+      ]
+    );
   };
 
   // --- Final Submit (Step 5 -> Backend) ---
   const handleSubmitAll = async () => {
+    if (!coords) {
+      Alert.alert(
+        'Position GPS requise',
+        'Retournez à l’étape 3 et enregistrez la position GPS de votre boutique.\nارجع إلى الخطوة 3 وسجّل موقع مطعمك عبر GPS.'
+      );
+      return;
+    }
+
     const categories = getFinalCategories();
     const mainPhoto = shopPhoto || menuItems.find((m) => m.image)?.image || '';
 
@@ -415,11 +460,11 @@ export default function RestaurantSetupScreen({ navigation }) {
       image: mainPhoto,
       addressDetails: {
         streetOrLandmark: address.trim(),
-        city: city.trim() || 'Aïn Beïda',
+        city: city.trim(),
       },
       location: {
         type: 'Point',
-        coordinates: coords || DEFAULT_COORDS,
+        coordinates: coords,
       },
       categories,
       category: categories[0] || 'Autre',
@@ -530,8 +575,15 @@ export default function RestaurantSetupScreen({ navigation }) {
             </Text>
             <Text style={styles.statusSubtitle}>
               {approved
-                ? 'Votre boutique est visible par les clients à Aïn Beïda. Vous pouvez gérer vos commandes.'
-                : 'Merci ! Votre boutique et votre menu ont bien été envoyés. L’équipe valide votre compte très bientôt.'}
+                ? `Votre boutique est visible par les clients sur Fort4Food${
+                    city ? ` (${city})` : ''
+                  }. Vous pouvez gérer vos commandes.`
+                : 'Merci ! Votre boutique et votre menu ont bien été envoyés. L’équipe Fort4Food valide votre compte très bientôt.'}
+            </Text>
+            <Text style={styles.arBanner}>
+              {approved
+                ? 'مطعمك مفعّل وظاهر للزبائن الآن، يمكنك متابعة طلباتك من الزر أدناه.'
+                : 'تم إرسال معلومات مطعمك بنجاح، يرجى انتظار موافقة الإدارة ثم الضغط على تحديث.'}
             </Text>
 
             <View style={styles.miniSummary}>
@@ -540,7 +592,8 @@ export default function RestaurantSetupScreen({ navigation }) {
                 📋 {menuItems.length} article(s) au menu
               </Text>
               <Text style={styles.miniSummaryText}>
-                📍 {address} ({city})
+                📍 {address}
+                {city ? ` (${city})` : ''}
               </Text>
             </View>
 
@@ -635,12 +688,15 @@ export default function RestaurantSetupScreen({ navigation }) {
           {step === 1 && (
             <View style={styles.stepCard}>
               <Text style={styles.bigQuestion}>
-                Bienvenue 👋{'\n'}Quel est le nom de votre restaurant ou
-                boutique ?
+                Bienvenue sur Fort4Food 👋{'\n'}Quel est le nom de votre
+                restaurant ou boutique ?
               </Text>
               <Text style={styles.helperText}>
                 Ce nom et cette photo seront affichés aux clients sur la page
                 d’accueil.
+              </Text>
+              <Text style={styles.arStepHint}>
+                اكتب اسم مطعمك واختر صورة واضحة تجذب الزبائن
               </Text>
 
               <TextInput
@@ -683,6 +739,9 @@ export default function RestaurantSetupScreen({ navigation }) {
               <Text style={styles.helperText}>
                 Choisissez une ou plusieurs catégories.
               </Text>
+              <Text style={styles.arStepHint}>
+                اختر نوع الأكل أو المشروبات التي تقدمها في مطعمك
+              </Text>
 
               <View style={styles.chipsWrap}>
                 {SHOP_TYPES.map((type) => {
@@ -717,15 +776,18 @@ export default function RestaurantSetupScreen({ navigation }) {
             </View>
           )}
 
-          {/* STEP 3: PHONE, GPS & ADDRESS */}
+          {/* STEP 3: PHONE, GPS, CITY & ADDRESS */}
           {step === 3 && (
             <View style={styles.stepCard}>
               <Text style={styles.bigQuestion}>
                 Comment vous contacter et vous trouver ?
               </Text>
               <Text style={styles.helperText}>
-                Appuyez sur le bouton GPS quand vous êtes dans votre boutique
-                pour guider les livreurs facilement.
+                Appuyez sur le bouton GPS quand vous êtes dans votre boutique :
+                la ville et la position seront détectées automatiquement.
+              </Text>
+              <Text style={styles.arStepHint}>
+                اضغط على زر GPS وأنت داخل المطعم ليصل إليك الموصل والزبائن بدقة
               </Text>
 
               <TouchableOpacity
@@ -747,19 +809,19 @@ export default function RestaurantSetupScreen({ navigation }) {
                       >
                         {coords
                           ? 'Position GPS enregistrée'
-                          : 'Utiliser ma position GPS'}
+                          : 'Utiliser ma position GPS *'}
                       </Text>
                       <Text style={styles.gpsSub}>
                         {coords
-                          ? `${coords[1].toFixed(5)}, ${coords[0].toFixed(5)} • Appuyer pour actualiser`
-                          : 'Recommandé pour les livreurs'}
+                          ? `${city || 'Position détectée'} • Appuyer pour actualiser`
+                          : 'Obligatoire pour apparaître chez les clients proches'}
                       </Text>
                     </View>
                   </>
                 )}
               </TouchableOpacity>
 
-              <Text style={styles.label}>Numéro de téléphone *</Text>
+              <Text style={styles.label}>Numéro de téléphone * • رقم الهاتف</Text>
               <TextInput
                 style={styles.bigInput}
                 placeholder="05 / 06 / 07 ..."
@@ -769,7 +831,16 @@ export default function RestaurantSetupScreen({ navigation }) {
                 onChangeText={setPhone}
               />
 
-              <Text style={styles.label}>Adresse / Repère ({city}) *</Text>
+              <Text style={styles.label}>Ville * • المدينة</Text>
+              <TextInput
+                style={styles.bigInput}
+                placeholder="Détectée par GPS (ex: Aïn Beïda, Constantine...)"
+                placeholderTextColor="#A1A1AA"
+                value={city}
+                onChangeText={setCity}
+              />
+
+              <Text style={styles.label}>Adresse / Repère * • العنوان أو الحي</Text>
               <TextInput
                 style={[
                   styles.bigInput,
@@ -791,6 +862,9 @@ export default function RestaurantSetupScreen({ navigation }) {
               <Text style={styles.helperText}>
                 Ajoutez vos plats, boissons ou desserts avec leur prix en DA.
               </Text>
+              <Text style={styles.arStepHint}>
+                أضف أطباقك بالأسعار الحقيقية بالدينار (دج)
+              </Text>
 
               <TouchableOpacity
                 style={styles.bigAddBtn}
@@ -806,6 +880,9 @@ export default function RestaurantSetupScreen({ navigation }) {
                 <View style={styles.emptyBox}>
                   <Text style={styles.emptyText}>
                     Aucun article ajouté pour le moment.
+                  </Text>
+                  <Text style={styles.emptyAr}>
+                    لم تقم بإضافة أي طبق بعد — اضغط على الزر أعلاه
                   </Text>
                 </View>
               ) : (
@@ -857,6 +934,9 @@ export default function RestaurantSetupScreen({ navigation }) {
               <Text style={styles.helperText}>
                 Tout est bon ? Appuyez sur « Envoyer » pour enregistrer.
               </Text>
+              <Text style={styles.arStepHint}>
+                راجع معلوماتك جيداً ثم اضغط على « Envoyer » للإرسال والموافقة
+              </Text>
 
               {shopPhoto ? (
                 <Image
@@ -884,13 +964,14 @@ export default function RestaurantSetupScreen({ navigation }) {
                 <View style={styles.summaryRow}>
                   <Text style={styles.summaryLabel}>Adresse</Text>
                   <Text style={styles.summaryValue}>
-                    {address} ({city})
+                    {address}
+                    {city ? ` (${city})` : ''}
                   </Text>
                 </View>
                 <View style={styles.summaryRow}>
                   <Text style={styles.summaryLabel}>GPS</Text>
                   <Text style={styles.summaryValue}>
-                    {coords ? '✅ Position exacte' : '📍 Aïn Beïda (par défaut)'}
+                    {coords ? '✅ Position exacte enregistrée' : '⚠️ Non défini'}
                   </Text>
                 </View>
                 <View style={[styles.summaryRow, { borderBottomWidth: 0 }]}>
@@ -969,6 +1050,10 @@ export default function RestaurantSetupScreen({ navigation }) {
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
             >
+              <Text style={styles.arStepHint}>
+                أضف صورة واضحة واكتب اسم الطبق وسعره الحقيقي بالدينار
+              </Text>
+
               <TouchableOpacity
                 style={styles.photoPicker}
                 onPress={handlePickPhoto}
@@ -988,7 +1073,7 @@ export default function RestaurantSetupScreen({ navigation }) {
                 )}
               </TouchableOpacity>
 
-              <Text style={styles.label}>Nom de l’article *</Text>
+              <Text style={styles.label}>Nom de l’article * • اسم الطبق</Text>
               <TextInput
                 style={styles.input}
                 placeholder="Ex: Pizza Margherita, Tacos, Iced Matcha..."
@@ -997,7 +1082,7 @@ export default function RestaurantSetupScreen({ navigation }) {
                 onChangeText={setItemName}
               />
 
-              <Text style={styles.label}>Prix (en DA) *</Text>
+              <Text style={styles.label}>Prix (en DA) * • السعر بالدينار</Text>
               <TextInput
                 style={styles.input}
                 placeholder="Ex: 450"
@@ -1007,7 +1092,7 @@ export default function RestaurantSetupScreen({ navigation }) {
                 onChangeText={setItemPrice}
               />
 
-              <Text style={styles.label}>Catégorie</Text>
+              <Text style={styles.label}>Catégorie • التصنيف</Text>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -1034,7 +1119,9 @@ export default function RestaurantSetupScreen({ navigation }) {
                 })}
               </ScrollView>
 
-              <Text style={styles.label}>Description (optionnel)</Text>
+              <Text style={styles.label}>
+                Description (optionnel) • المكونات (اختياري)
+              </Text>
               <TextInput
                 style={styles.input}
                 placeholder="Ingrédients, taille..."
@@ -1124,8 +1211,29 @@ const styles = StyleSheet.create({
   helperText: {
     fontSize: 14,
     color: MUTED,
-    marginBottom: 18,
+    marginBottom: 10,
     lineHeight: 20,
+  },
+  arStepHint: {
+    fontSize: 12.5,
+    color: '#9A3412',
+    backgroundColor: '#FFF7ED',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+    marginBottom: 14,
+    lineHeight: 19,
+  },
+  arBanner: {
+    fontSize: 13,
+    color: '#92400E',
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 18,
   },
   gpsBtn: {
     flexDirection: 'row',
@@ -1193,7 +1301,7 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: 99,
     backgroundColor: '#F4F4F5',
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: BORDER,
     marginRight: 8,
   },
@@ -1224,6 +1332,7 @@ const styles = StyleSheet.create({
     borderColor: BORDER,
   },
   emptyText: { color: MUTED, fontSize: 14 },
+  emptyAr: { color: ORANGE, fontSize: 12.5, marginTop: 6, textAlign: 'center' },
   menuCard: {
     flexDirection: 'row',
     backgroundColor: CARD,
@@ -1352,7 +1461,7 @@ const styles = StyleSheet.create({
     color: MUTED,
     textAlign: 'center',
     lineHeight: 21,
-    marginBottom: 20,
+    marginBottom: 12,
   },
   miniSummary: {
     backgroundColor: BG,
