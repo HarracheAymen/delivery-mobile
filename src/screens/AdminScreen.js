@@ -21,6 +21,7 @@ export default function AdminScreen({ navigation }) {
   const [summary, setSummary] = useState(null);
   const [orders, setOrders] = useState([]);
   const [restaurants, setRestaurants] = useState([]);
+  const [couriers, setCouriers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -28,30 +29,40 @@ export default function AdminScreen({ navigation }) {
   const [resetUserId, setResetUserId] = useState('');
   const [resetting, setResetting] = useState(false);
   const [approvingId, setApprovingId] = useState(null);
+  const [approvingCourierId, setApprovingCourierId] = useState(null);
 
-  const fetchOverview = useCallback(async (selectedRange = range, isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
-    setError('');
+  const fetchOverview = useCallback(
+    async (selectedRange = range, isRefresh = false) => {
+      if (isRefresh) setRefreshing(true);
+      setError('');
 
-    try {
-      const [ordersRes, restRes] = await Promise.all([
-        api.get(`/admin/orders?range=${selectedRange}`),
-        api.get('/admin/restaurants'),
-      ]);
-      setSummary(ordersRes.data?.summary || null);
-      setOrders(Array.isArray(ordersRes.data?.orders) ? ordersRes.data.orders : []);
-      setRestaurants(Array.isArray(restRes.data?.restaurants) ? restRes.data.restaurants : []);
-    } catch (err) {
-      setError(
-        err.response?.data?.message ||
-          err.message ||
-          'Impossible de charger le tableau admin.'
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [range]);
+      try {
+        const [ordersRes, restRes, couriersRes] = await Promise.all([
+          api.get(`/admin/orders?range=${selectedRange}`),
+          api.get('/admin/restaurants'),
+          api.get('/admin/couriers'),
+        ]);
+        setSummary(ordersRes.data?.summary || null);
+        setOrders(Array.isArray(ordersRes.data?.orders) ? ordersRes.data.orders : []);
+        setRestaurants(
+          Array.isArray(restRes.data?.restaurants) ? restRes.data.restaurants : []
+        );
+        setCouriers(
+          Array.isArray(couriersRes.data?.couriers) ? couriersRes.data.couriers : []
+        );
+      } catch (err) {
+        setError(
+          err.response?.data?.message ||
+            err.message ||
+            'Impossible de charger le tableau admin.'
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [range]
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -84,7 +95,9 @@ export default function AdminScreen({ navigation }) {
     } catch (err) {
       Alert.alert(
         'Erreur',
-        err.response?.data?.message || err.message || 'Impossible de réinitialiser le mot de passe.'
+        err.response?.data?.message ||
+          err.message ||
+          'Impossible de réinitialiser le mot de passe.'
       );
     } finally {
       setResetting(false);
@@ -95,9 +108,13 @@ export default function AdminScreen({ navigation }) {
     const nextApproved = !restaurant.isApproved;
     setApprovingId(restaurant._id);
     try {
-      await api.patch(`/admin/restaurants/${restaurant._id}`, { isApproved: nextApproved });
+      await api.patch(`/admin/restaurants/${restaurant._id}`, {
+        isApproved: nextApproved,
+      });
       setRestaurants((prev) =>
-        prev.map((r) => (r._id === restaurant._id ? { ...r, isApproved: nextApproved } : r))
+        prev.map((r) =>
+          r._id === restaurant._id ? { ...r, isApproved: nextApproved } : r
+        )
       );
     } catch (err) {
       Alert.alert(
@@ -106,6 +123,29 @@ export default function AdminScreen({ navigation }) {
       );
     } finally {
       setApprovingId(null);
+    }
+  };
+
+  const handleToggleCourierApprove = async (courier) => {
+    const currentApproved = courier.isApproved === true;
+    const nextApproved = !currentApproved;
+    setApprovingCourierId(courier._id);
+    try {
+      await api.patch(`/admin/couriers/${courier._id}`, {
+        isApproved: nextApproved,
+      });
+      setCouriers((prev) =>
+        prev.map((c) =>
+          c._id === courier._id ? { ...c, isApproved: nextApproved } : c
+        )
+      );
+    } catch (err) {
+      Alert.alert(
+        'Erreur',
+        err.response?.data?.message || err.message || 'Action impossible.'
+      );
+    } finally {
+      setApprovingCourierId(null);
     }
   };
 
@@ -128,7 +168,10 @@ export default function AdminScreen({ navigation }) {
             7 derniers jours
           </Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.opsShortcut} onPress={() => navigation.navigate('Ops')}>
+        <TouchableOpacity
+          style={styles.opsShortcut}
+          onPress={() => navigation.navigate('Ops')}
+        >
           <Ionicons name="speedometer-outline" size={16} color="#EA580C" />
           <Text style={styles.opsShortcutText}>Ops</Text>
         </TouchableOpacity>
@@ -142,7 +185,9 @@ export default function AdminScreen({ navigation }) {
           </View>
           <View style={styles.kpiCard}>
             <Text style={styles.kpiLabel}>Livrées</Text>
-            <Text style={[styles.kpiVal, { color: '#15803D' }]}>{summary.deliveredCount}</Text>
+            <Text style={[styles.kpiVal, { color: '#15803D' }]}>
+              {summary.deliveredCount}
+            </Text>
           </View>
           <View style={styles.kpiCard}>
             <Text style={styles.kpiLabel}>Annulées / No-show</Text>
@@ -195,6 +240,7 @@ export default function AdminScreen({ navigation }) {
         </View>
       ) : null}
 
+      {/* RESTAURANTS */}
       <Text style={styles.sectionTitle}>Restaurants ({restaurants.length})</Text>
       {restaurants.map((r) => {
         const isBusy = approvingId === r._id;
@@ -251,6 +297,77 @@ export default function AdminScreen({ navigation }) {
         );
       })}
 
+      {/* COURIERS */}
+      <Text style={[styles.sectionTitle, { marginTop: 8 }]}>
+        Livreurs ({couriers.length})
+      </Text>
+      {couriers.length === 0 ? (
+        <View style={styles.orderCard}>
+          <Text style={styles.orderMeta}>Aucun livreur inscrit pour le moment.</Text>
+        </View>
+      ) : (
+        couriers.map((c) => {
+          const approved = c.isApproved === true;
+          const isBusy = approvingCourierId === c._id;
+          return (
+            <View key={c._id} style={styles.orderCard}>
+              <View style={styles.orderTop}>
+                <Text style={styles.orderId}>
+                  🛵 {c.fullName || 'Livreur'}
+                </Text>
+                <View
+                  style={[
+                    styles.badge,
+                    { backgroundColor: approved ? '#DCFCE7' : '#FEF3C7' },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.badgeText,
+                      { color: approved ? '#15803D' : '#B45309' },
+                    ]}
+                  >
+                    {approved ? 'Approuvé' : 'En attente'}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.orderMeta}>
+                {c.phone} • Véhicule : {c.driverProfile?.vehicleType || 'moto'}
+              </Text>
+              <TouchableOpacity onPress={() => setResetUserId(String(c._id))}>
+                <Text style={styles.copyIdText}>Utiliser ID livreur pour reset</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.approveBtn,
+                  { backgroundColor: approved ? '#FEE2E2' : '#EA580C' },
+                  isBusy && { opacity: 0.7 },
+                ]}
+                onPress={() => handleToggleCourierApprove(c)}
+                disabled={isBusy}
+              >
+                {isBusy ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={approved ? '#B91C1C' : '#FFFFFF'}
+                  />
+                ) : (
+                  <Text
+                    style={[
+                      styles.approveBtnText,
+                      { color: approved ? '#B91C1C' : '#FFFFFF' },
+                    ]}
+                  >
+                    {approved ? 'Désapprouver' : 'Approuver le livreur'}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          );
+        })
+      )}
+
+      {/* ORDERS */}
       <Text style={[styles.sectionTitle, { marginTop: 8 }]}>
         Commandes ({orders.length})
       </Text>
@@ -269,9 +386,13 @@ export default function AdminScreen({ navigation }) {
         onPress={() => navigation.navigate('Order', { orderId: item._id, order: item })}
       >
         <View style={styles.orderTop}>
-          <Text style={styles.orderId}>#{shortId} • {item.restaurant?.name || 'Restaurant'}</Text>
+          <Text style={styles.orderId}>
+            #{shortId} • {item.restaurant?.name || 'Restaurant'}
+          </Text>
           <View style={[styles.badge, { backgroundColor: meta.bg }]}>
-            <Text style={[styles.badgeText, { color: meta.color }]}>{item.status}</Text>
+            <Text style={[styles.badgeText, { color: meta.color }]}>
+              {item.status}
+            </Text>
           </View>
         </View>
         <Text style={styles.orderMeta}>
@@ -304,7 +425,9 @@ export default function AdminScreen({ navigation }) {
         ListEmptyComponent={
           !error ? (
             <View style={styles.emptyBox}>
-              <Text style={styles.emptyText}>Aucune commande sur cette période.</Text>
+              <Text style={styles.emptyText}>
+                Aucune commande sur cette période.
+              </Text>
             </View>
           ) : null
         }
@@ -323,9 +446,19 @@ export default function AdminScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#FAFAFA' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FAFAFA' },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FAFAFA',
+  },
   list: { padding: 16, paddingBottom: 32 },
-  rangeRow: { flexDirection: 'row', gap: 8, marginBottom: 14, alignItems: 'center' },
+  rangeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+    alignItems: 'center',
+  },
   rangeBtn: {
     flex: 1,
     paddingVertical: 10,
@@ -373,7 +506,12 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     elevation: 1,
   },
-  sectionTitle: { fontSize: 15, fontWeight: '800', color: '#111827', marginBottom: 10 },
+  sectionTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#111827',
+    marginBottom: 10,
+  },
   resetRow: { flexDirection: 'row', gap: 8 },
   resetInput: {
     flex: 1,
@@ -399,8 +537,18 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     elevation: 1,
   },
-  orderTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  orderId: { fontSize: 14, fontWeight: '700', color: '#111827', flex: 1, paddingRight: 8 },
+  orderTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  orderId: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#111827',
+    flex: 1,
+    paddingRight: 8,
+  },
   badge: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999 },
   badgeText: { fontSize: 11, fontWeight: '700' },
   orderMeta: { fontSize: 13, color: '#4B5563', marginTop: 4 },
@@ -414,8 +562,18 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontSize: 13,
   },
-  copyIdText: { fontSize: 12, color: '#EA580C', fontWeight: '600', marginTop: 6 },
-  errorBox: { backgroundColor: '#FEE2E2', padding: 12, borderRadius: 12, marginBottom: 12 },
+  copyIdText: {
+    fontSize: 12,
+    color: '#EA580C',
+    fontWeight: '600',
+    marginTop: 6,
+  },
+  errorBox: {
+    backgroundColor: '#FEE2E2',
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 12,
+  },
   errorText: { color: '#B91C1C', fontSize: 13 },
   emptyBox: { alignItems: 'center', paddingVertical: 30 },
   emptyText: { color: '#6B7280', fontSize: 14 },

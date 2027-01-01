@@ -11,14 +11,17 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as Location from 'expo-location';
 import { api } from '../config/api';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { formatDZD } from '../utils/orderStatus';
 
+const ORANGE = '#EA580C';
 const SERVICE_FEE_RATE = 0.1;
 const SERVICE_FEE_CAP = 250;
 const DEFAULT_DELIVERY_FEE = 200;
+const DEFAULT_COORDS = [7.3928, 35.7964]; // Aïn Beïda [lng, lat]
 
 export default function CartScreen({ navigation }) {
   const { user } = useAuth();
@@ -33,7 +36,9 @@ export default function CartScreen({ navigation }) {
   } = useCart();
 
   const [addressLabel, setAddressLabel] = useState('Maison');
-  const [landmark, setLandmark] = useState('Près du centre-ville');
+  const [landmark, setLandmark] = useState('');
+  const [coords, setCoords] = useState(null); // [longitude, latitude]
+  const [locating, setLocating] = useState(false);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -55,9 +60,56 @@ export default function CartScreen({ navigation }) {
     };
   }, [subtotal, deliveryFee]);
 
+  const handleDetectGPS = async () => {
+    try {
+      setLocating(true);
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert(
+          'GPS désactivé',
+          'Autorisez la localisation pour que le livreur trouve votre porte facilement.'
+        );
+        return;
+      }
+
+      const pos = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+
+      const { latitude, longitude } = pos.coords;
+      setCoords([longitude, latitude]);
+
+      if (!landmark.trim()) {
+        try {
+          const places = await Location.reverseGeocodeAsync({
+            latitude,
+            longitude,
+          });
+          const place = places?.[0];
+          if (place) {
+            const parts = [place.street, place.district, place.name].filter(Boolean);
+            if (parts.length > 0) {
+              setLandmark(parts.slice(0, 2).join(', '));
+            }
+          }
+        } catch {
+          // Optional reverse geocode
+        }
+      }
+    } catch {
+      Alert.alert(
+        'Position introuvable',
+        'Activez le GPS de votre téléphone et réessayez.'
+      );
+    } finally {
+      setLocating(false);
+    }
+  };
+
   const submitOrderRequest = async () => {
     setSubmitting(true);
     try {
+      const hasExactGps = Array.isArray(coords) && coords.length === 2;
       const payload = {
         restaurant: restaurant._id || restaurant.id,
         items: items.map((entry) => ({
@@ -72,9 +124,10 @@ export default function CartScreen({ navigation }) {
         deliveryAddress: {
           label: addressLabel.trim() || 'Maison',
           landmark: landmark.trim(),
+          isExactGps: hasExactGps,
           location: {
             type: 'Point',
-            coordinates: [7.3928, 35.7964], // ~Aïn Beïda [lng, lat]
+            coordinates: hasExactGps ? coords : DEFAULT_COORDS,
           },
         },
         notes: notes.trim(),
@@ -92,14 +145,17 @@ export default function CartScreen({ navigation }) {
         [
           {
             text: 'Suivre',
-            onPress: () => navigation.replace('Order', { orderId, order: createdOrder }),
+            onPress: () =>
+              navigation.replace('Order', { orderId, order: createdOrder }),
           },
         ]
       );
     } catch (err) {
       Alert.alert(
         'Erreur commande',
-        err.response?.data?.message || err.message || 'Impossible de créer la commande.'
+        err.response?.data?.message ||
+          err.message ||
+          'Impossible de créer la commande.'
       );
     } finally {
       setSubmitting(false);
@@ -109,7 +165,10 @@ export default function CartScreen({ navigation }) {
   const handlePlaceOrder = async () => {
     if (items.length === 0 || !restaurant) return;
     if (!landmark.trim()) {
-      Alert.alert('Adresse requise', 'Veuillez indiquer un repère de livraison.');
+      Alert.alert(
+        'Adresse requise',
+        'Indiquez un repère / quartier (ou utilisez le bouton GPS).'
+      );
       return;
     }
 
@@ -133,7 +192,10 @@ export default function CartScreen({ navigation }) {
       <SafeAreaView style={styles.empty}>
         <Ionicons name="cart-outline" size={48} color="#9CA3AF" />
         <Text style={styles.emptyTitle}>Votre panier est vide</Text>
-        <TouchableOpacity style={styles.backBtn} onPress={() => navigation.navigate('Home')}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() => navigation.navigate('Home')}
+        >
           <Text style={styles.backBtnText}>Choisir un restaurant</Text>
         </TouchableOpacity>
       </SafeAreaView>
@@ -142,7 +204,10 @@ export default function CartScreen({ navigation }) {
 
   return (
     <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>{restaurant?.name}</Text>
           {items.map((entry) => {
@@ -156,12 +221,15 @@ export default function CartScreen({ navigation }) {
                   </Text>
                 </View>
                 <View style={styles.qtyWrap}>
-                  <TouchableOpacity style={styles.qtyBtn} onPress={() => decrementItem(itemId)}>
-                    <Ionicons name="remove" size={16} color="#EA580C" />
+                  <TouchableOpacity
+                    style={styles.qtyBtn}
+                    onPress={() => decrementItem(itemId)}
+                  >
+                    <Ionicons name="remove" size={16} color={ORANGE} />
                   </TouchableOpacity>
                   <Text style={styles.qtyNum}>{entry.quantity}</Text>
                   <TouchableOpacity
-                    style={[styles.qtyBtn, { backgroundColor: '#EA580C' }]}
+                    style={[styles.qtyBtn, { backgroundColor: ORANGE }]}
                     onPress={() => addItem(restaurant, entry.menuItem)}
                   >
                     <Ionicons name="add" size={16} color="#FFFFFF" />
@@ -174,20 +242,71 @@ export default function CartScreen({ navigation }) {
 
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Livraison</Text>
+
+          <TouchableOpacity
+            style={[styles.gpsBtn, coords && styles.gpsBtnSuccess]}
+            onPress={handleDetectGPS}
+            disabled={locating}
+          >
+            {locating ? (
+              <ActivityIndicator color={ORANGE} />
+            ) : (
+              <>
+                <Ionicons
+                  name={coords ? 'checkmark-circle' : 'locate'}
+                  size={22}
+                  color={coords ? '#15803D' : ORANGE}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[styles.gpsTitle, coords && styles.gpsTitleSuccess]}
+                  >
+                    {coords
+                      ? 'Position GPS exacte enregistrée'
+                      : 'Utiliser ma position GPS'}
+                  </Text>
+                  <Text style={styles.gpsSub}>
+                    {coords
+                      ? `${coords[1].toFixed(5)}, ${coords[0].toFixed(5)} • Appuyer pour actualiser`
+                      : 'Recommandé pour guider le livreur sur Maps'}
+                  </Text>
+                </View>
+              </>
+            )}
+          </TouchableOpacity>
+
           <Text style={styles.label}>Libellé (ex: Maison, Bureau)</Text>
-          <TextInput style={styles.input} value={addressLabel} onChangeText={setAddressLabel} />
-          <Text style={styles.label}>Repère / quartier</Text>
-          <TextInput style={styles.input} value={landmark} onChangeText={setLandmark} />
-          <Text style={styles.label}>Note pour la cuisine / livreur (optionnel)</Text>
+          <TextInput
+            style={styles.input}
+            value={addressLabel}
+            onChangeText={setAddressLabel}
+          />
+
+          <Text style={styles.label}>Repère / quartier *</Text>
+          <TextInput
+            style={styles.input}
+            value={landmark}
+            onChangeText={setLandmark}
+            placeholder="Ex: Cité 500 Logements, Bloc B, près de la poste..."
+            placeholderTextColor="#9CA3AF"
+          />
+
+          <Text style={styles.label}>
+            Note pour la cuisine / livreur (optionnel)
+          </Text>
           <TextInput
             style={styles.input}
             value={notes}
             onChangeText={setNotes}
             placeholder="Ex: sans oignons, appeler en bas…"
+            placeholderTextColor="#9CA3AF"
           />
+
           <View style={styles.codBox}>
             <Ionicons name="cash-outline" size={18} color="#15803D" />
-            <Text style={styles.codText}>Paiement à la livraison (Espèces)</Text>
+            <Text style={styles.codText}>
+              Paiement à la livraison (Espèces)
+            </Text>
           </View>
         </View>
 
@@ -195,19 +314,29 @@ export default function CartScreen({ navigation }) {
           <Text style={styles.sectionTitle}>Facture transparente</Text>
           <View style={styles.sumRow}>
             <Text style={styles.sumLabel}>Sous-total (prix réel)</Text>
-            <Text style={styles.sumVal}>{formatDZD(pricingBreakdown.subtotal)}</Text>
+            <Text style={styles.sumVal}>
+              {formatDZD(pricingBreakdown.subtotal)}
+            </Text>
           </View>
           <View style={styles.sumRow}>
-            <Text style={styles.sumLabel}>Frais de service (10%, max 250 دج)</Text>
-            <Text style={styles.sumVal}>{formatDZD(pricingBreakdown.serviceFee)}</Text>
+            <Text style={styles.sumLabel}>
+              Frais de service (10%, max 250 دج)
+            </Text>
+            <Text style={styles.sumVal}>
+              {formatDZD(pricingBreakdown.serviceFee)}
+            </Text>
           </View>
           <View style={styles.sumRow}>
             <Text style={styles.sumLabel}>Frais de livraison</Text>
-            <Text style={styles.sumVal}>{formatDZD(pricingBreakdown.deliveryFee)}</Text>
+            <Text style={styles.sumVal}>
+              {formatDZD(pricingBreakdown.deliveryFee)}
+            </Text>
           </View>
           <View style={[styles.sumRow, styles.totalRow]}>
             <Text style={styles.totalLabel}>Total à payer</Text>
-            <Text style={styles.totalVal}>{formatDZD(pricingBreakdown.totalAmount)}</Text>
+            <Text style={styles.totalVal}>
+              {formatDZD(pricingBreakdown.totalAmount)}
+            </Text>
           </View>
         </View>
       </ScrollView>
@@ -222,7 +351,8 @@ export default function CartScreen({ navigation }) {
             <ActivityIndicator color="#FFFFFF" />
           ) : (
             <Text style={styles.orderBtnText}>
-              {user ? 'Commander' : 'Connexion & Commander'} • {formatDZD(pricingBreakdown.totalAmount)}
+              {user ? 'Commander' : 'Connexion & Commander'} •{' '}
+              {formatDZD(pricingBreakdown.totalAmount)}
             </Text>
           )}
         </TouchableOpacity>
@@ -234,11 +364,21 @@ export default function CartScreen({ navigation }) {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#FAFAFA' },
   content: { padding: 16, paddingBottom: 100 },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FAFAFA' },
-  emptyTitle: { fontSize: 16, fontWeight: '700', color: '#374151', marginTop: 10 },
+  empty: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FAFAFA',
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#374151',
+    marginTop: 10,
+  },
   backBtn: {
     marginTop: 16,
-    backgroundColor: '#EA580C',
+    backgroundColor: ORANGE,
     paddingHorizontal: 20,
     paddingVertical: 12,
     borderRadius: 12,
@@ -251,7 +391,12 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     elevation: 1,
   },
-  sectionTitle: { fontSize: 16, fontWeight: '800', color: '#111827', marginBottom: 12 },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#111827',
+    marginBottom: 12,
+  },
   itemRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -270,8 +415,37 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  qtyNum: { fontSize: 14, fontWeight: '700', minWidth: 18, textAlign: 'center' },
-  label: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 6, marginTop: 8 },
+  qtyNum: {
+    fontSize: 14,
+    fontWeight: '700',
+    minWidth: 18,
+    textAlign: 'center',
+  },
+  gpsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1.5,
+    borderColor: ORANGE,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 8,
+  },
+  gpsBtnSuccess: {
+    backgroundColor: '#F0FDF4',
+    borderColor: '#16A34A',
+  },
+  gpsTitle: { fontSize: 14, fontWeight: '800', color: ORANGE },
+  gpsTitleSuccess: { color: '#15803D' },
+  gpsSub: { fontSize: 11.5, color: '#6B7280', marginTop: 2 },
+  label: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#374151',
+    marginBottom: 6,
+    marginTop: 8,
+  },
   input: {
     borderWidth: 1,
     borderColor: '#D1D5DB',
@@ -280,6 +454,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 14,
     backgroundColor: '#FAFAFA',
+    color: '#111827',
   },
   codBox: {
     flexDirection: 'row',
@@ -291,7 +466,11 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   codText: { color: '#15803D', fontWeight: '700', fontSize: 13 },
-  sumRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
+  sumRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
   sumLabel: { fontSize: 13, color: '#4B5563', flex: 1, paddingRight: 8 },
   sumVal: { fontSize: 14, fontWeight: '600', color: '#111827' },
   totalRow: {
@@ -302,7 +481,7 @@ const styles = StyleSheet.create({
     marginBottom: 0,
   },
   totalLabel: { fontSize: 16, fontWeight: '800', color: '#111827' },
-  totalVal: { fontSize: 17, fontWeight: '800', color: '#EA580C' },
+  totalVal: { fontSize: 17, fontWeight: '800', color: ORANGE },
   footer: {
     backgroundColor: '#FFFFFF',
     padding: 16,
@@ -310,7 +489,7 @@ const styles = StyleSheet.create({
     borderTopColor: '#E5E7EB',
   },
   orderBtn: {
-    backgroundColor: '#EA580C',
+    backgroundColor: ORANGE,
     paddingVertical: 15,
     borderRadius: 14,
     alignItems: 'center',

@@ -19,6 +19,19 @@ export function AuthProvider({ children }) {
     await AsyncStorage.multiRemove([TOKEN_KEY, USER_KEY]);
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    const res = await api.get('/auth/me');
+    const freshUser = res.data?.user || res.data?.data?.user;
+    if (freshUser) {
+      setUser(freshUser);
+      await AsyncStorage.setItem(USER_KEY, JSON.stringify(freshUser));
+      if (!socket.connected) {
+        socket.connect();
+      }
+    }
+    return freshUser;
+  }, []);
+
   useEffect(() => {
     const interceptorId = api.interceptors.response.use(
       (res) => res,
@@ -58,6 +71,18 @@ export function AuthProvider({ children }) {
           setUser(storedUser);
           if (socket.connected) socket.disconnect();
           socket.connect();
+
+          // Sync latest role / isApproved status in the background
+          try {
+            const res = await api.get('/auth/me');
+            const freshUser = res.data?.user || res.data?.data?.user;
+            if (freshUser) {
+              setUser(freshUser);
+              await AsyncStorage.setItem(USER_KEY, JSON.stringify(freshUser));
+            }
+          } catch (syncErr) {
+            console.warn('Profile sync skipped:', syncErr?.message);
+          }
         }
       } catch (err) {
         console.warn('Session restore error:', err?.message);
@@ -119,7 +144,9 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, register, logout }}>
+    <AuthContext.Provider
+      value={{ user, token, loading, login, register, logout, refreshUser }}
+    >
       {children}
     </AuthContext.Provider>
   );

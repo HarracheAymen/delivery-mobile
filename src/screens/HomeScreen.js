@@ -19,6 +19,8 @@ import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { extractList, formatDZD, getStatusMeta } from '../utils/orderStatus';
 
+const ORANGE = '#EA580C';
+const SHOW_FILTERS_MIN_RESTAURANTS = 15;
 const CATEGORIES = ['Tout', 'Tacos', 'Pizza', 'Burger', 'Grillades', 'Ouvert'];
 
 const FALLBACK_FOOD_IMAGES = [
@@ -39,7 +41,10 @@ export default function HomeScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
 
-  const canAccessOps = ['restaurant_owner', 'courier', 'driver', 'admin'].includes(user?.role);
+  const canAccessOps = ['restaurant_owner', 'courier', 'driver', 'admin'].includes(
+    user?.role
+  );
+  const showFilters = restaurants.length >= SHOW_FILTERS_MIN_RESTAURANTS;
 
   const fetchData = useCallback(
     async (isRefresh = false) => {
@@ -95,7 +100,11 @@ export default function HomeScreen({ navigation }) {
       setRecentOrders((prev) =>
         prev.map((ord) =>
           String(ord._id || ord.id) === String(incomingId)
-            ? { ...ord, ...incoming, status: incoming.status || payload?.status || ord.status }
+            ? {
+                ...ord,
+                ...incoming,
+                status: incoming.status || payload?.status || ord.status,
+              }
             : ord
         )
       );
@@ -108,76 +117,95 @@ export default function HomeScreen({ navigation }) {
   }, []);
 
   const filteredRestaurants = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return restaurants.filter((item) => {
+    const q = showFilters ? searchQuery.trim().toLowerCase() : '';
+    const activeCat = showFilters ? selectedCategory : 'Tout';
+
+    const list = restaurants.filter((item) => {
       const cats = Array.isArray(item.categories) ? item.categories : [];
       const catText = `${item.category || ''} ${cats.join(' ')}`.toLowerCase();
 
-      if (selectedCategory === 'Ouvert' && item.isOpen === false) return false;
+      if (activeCat === 'Ouvert' && item.isOpen === false) return false;
       if (
-        selectedCategory !== 'Tout' &&
-        selectedCategory !== 'Ouvert' &&
-        !catText.includes(selectedCategory.toLowerCase())
+        activeCat !== 'Tout' &&
+        activeCat !== 'Ouvert' &&
+        !catText.includes(activeCat.toLowerCase())
       ) {
         return false;
       }
 
       if (!q) return true;
-      const haystack = `${item.name || ''} ${item.addressDetails?.streetOrLandmark || ''} ${
-        item.address || ''
-      } ${catText}`.toLowerCase();
+      const haystack = `${item.name || ''} ${
+        item.addressDetails?.streetOrLandmark || ''
+      } ${item.address || ''} ${catText}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [restaurants, selectedCategory, searchQuery]);
 
-const handleOpsPress = () => {
-  if (!user) {
-    navigation.navigate('Login');
-    return;
-  }
-  if (user.role === 'admin') {
-    navigation.navigate('Admin');
-    return;
-  }
-  if (canAccessOps) {
-    navigation.navigate('Ops');
-  } else {
+    // Keep open restaurants above closed ones
+    return [...list].sort((a, b) => {
+      const aOpen = a.isOpen !== false ? 1 : 0;
+      const bOpen = b.isOpen !== false ? 1 : 0;
+      return bOpen - aOpen;
+    });
+  }, [restaurants, selectedCategory, searchQuery, showFilters]);
+
+  const handleActionPress = () => {
+    if (!user) {
+      navigation.navigate('Login');
+      return;
+    }
+    if (user.role === 'admin') {
+      navigation.navigate('Admin');
+      return;
+    }
+    if (user.role === 'restaurant_owner') {
+      navigation.navigate('RestaurantSetup');
+      return;
+    }
+    if (canAccessOps) {
+      navigation.navigate('Ops');
+      return;
+    }
     navigation.navigate('Cart');
-  }
-  if (user.role === 'restaurant_owner') {
-  navigation.navigate('RestaurantSetup');
-  return;
-}
-};
-  const displayName = user ? user?.name || user?.fullName || user?.phone || 'Client' : 'Invité';
-  const opsLabel =
-    user?.role === 'restaurant_owner'
-      ? 'Cuisine'
-      : user?.role === 'courier' || user?.role === 'driver'
-      ? 'Livreur'
-      : user?.role === 'admin'
-      ? 'Admin'
-      : user
-      ? 'Espace'
-      : 'Connexion';
+  };
+
+  const displayName = user
+    ? user?.name || user?.fullName || user?.phone || 'Client'
+    : 'Invité';
+
+  const actionLabel = !user
+    ? 'Connexion'
+    : user.role === 'restaurant_owner'
+    ? 'Ma boutique'
+    : user.role === 'courier' || user.role === 'driver'
+    ? 'Livreur'
+    : user.role === 'admin'
+    ? 'Admin'
+    : 'Panier';
+
+  const actionIcon = !user
+    ? 'log-in-outline'
+    : canAccessOps
+    ? 'speedometer-outline'
+    : 'cart-outline';
 
   const renderHeader = () => (
     <View>
       <View style={styles.topBar}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.greeting}>Bonjour, {displayName}</Text>
-          <Text style={styles.locationRow}>
-            <Ionicons name="location-sharp" size={14} color="#EA580C" /> Aïn Beïda • Prix réels + 200 دج livraison
+          <Text style={styles.greeting} numberOfLines={1}>
+            Bonjour, {displayName}
+          </Text>
+          <Text style={styles.locationRow} numberOfLines={1}>
+            <Ionicons name="location-sharp" size={13} color={ORANGE} /> Aïn Beïda •
+            Prix réels + 200 دج livraison
           </Text>
         </View>
-        <TouchableOpacity style={styles.opsBtn} onPress={handleOpsPress}>
-          <Ionicons
-            name={user ? 'speedometer-outline' : 'log-in-outline'}
-            size={18}
-            color="#EA580C"
-          />
-          <Text style={styles.opsBtnText}>{opsLabel}</Text>
+
+        <TouchableOpacity style={styles.opsBtn} onPress={handleActionPress}>
+          <Ionicons name={actionIcon} size={17} color={ORANGE} />
+          <Text style={styles.opsBtnText}>{actionLabel}</Text>
         </TouchableOpacity>
+
         {user ? (
           <TouchableOpacity style={styles.iconBtn} onPress={logout}>
             <Ionicons name="log-out-outline" size={20} color="#374151" />
@@ -185,40 +213,47 @@ const handleOpsPress = () => {
         ) : null}
       </View>
 
-      <View style={styles.searchBox}>
-        <Ionicons name="search-outline" size={19} color="#9CA3AF" />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Envie de tacos, pizza, burger..."
-          placeholderTextColor="#9CA3AF"
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-        />
-        {searchQuery ? (
-          <TouchableOpacity onPress={() => setSearchQuery('')}>
-            <Ionicons name="close-circle" size={18} color="#9CA3AF" />
-          </TouchableOpacity>
-        ) : null}
-      </View>
+      {/* Auto-enabled once the marketplace reaches 15+ restaurants */}
+      {showFilters && (
+        <>
+          <View style={styles.searchBox}>
+            <Ionicons name="search-outline" size={19} color="#9CA3AF" />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Envie de tacos, pizza, burger..."
+              placeholderTextColor="#9CA3AF"
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+            />
+            {searchQuery ? (
+              <TouchableOpacity onPress={() => setSearchQuery('')}>
+                <Ionicons name="close-circle" size={18} color="#9CA3AF" />
+              </TouchableOpacity>
+            ) : null}
+          </View>
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.chipsRow}
-      >
-        {CATEGORIES.map((cat) => {
-          const active = selectedCategory === cat;
-          return (
-            <TouchableOpacity
-              key={cat}
-              style={[styles.chip, active && styles.chipActive]}
-              onPress={() => setSelectedCategory(cat)}
-            >
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>{cat}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chipsRow}
+          >
+            {CATEGORIES.map((cat) => {
+              const active = selectedCategory === cat;
+              return (
+                <TouchableOpacity
+                  key={cat}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => setSelectedCategory(cat)}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                    {cat}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </>
+      )}
 
       {user && recentOrders.length > 0 && (
         <View style={styles.section}>
@@ -226,19 +261,27 @@ const handleOpsPress = () => {
           {recentOrders.map((ord) => {
             const ordId = ord._id || ord.id;
             const meta = getStatusMeta(ord.status);
-            const amount = ord.pricing?.totalAmount ?? ord.totalAmount ?? ord.total ?? 0;
+            const amount =
+              ord.pricing?.totalAmount ?? ord.totalAmount ?? ord.total ?? 0;
             return (
               <TouchableOpacity
                 key={String(ordId)}
                 style={styles.orderRow}
-                onPress={() => navigation.navigate('Order', { orderId: ordId, order: ord })}
+                onPress={() =>
+                  navigation.navigate('Order', { orderId: ordId, order: ord })
+                }
               >
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.orderIdText}>#{String(ordId).slice(-6).toUpperCase()}</Text>
+                  <Text style={styles.orderIdText}>
+                    #{String(ordId).slice(-6).toUpperCase()}
+                    {ord.restaurant?.name ? ` • ${ord.restaurant.name}` : ''}
+                  </Text>
                   <Text style={styles.orderSub}>{formatDZD(amount)}</Text>
                 </View>
                 <View style={[styles.badge, { backgroundColor: meta.bg }]}>
-                  <Text style={[styles.badgeText, { color: meta.color }]}>{ord.status}</Text>
+                  <Text style={[styles.badgeText, { color: meta.color }]}>
+                    {meta.label}
+                  </Text>
                 </View>
                 <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
               </TouchableOpacity>
@@ -249,7 +292,10 @@ const handleOpsPress = () => {
 
       <View style={styles.sectionHeaderRow}>
         <Text style={styles.sectionTitle}>À goûter aujourd’hui</Text>
-        <Text style={styles.countLabel}>{filteredRestaurants.length} adresses</Text>
+        <Text style={styles.countLabel}>
+          {filteredRestaurants.length}{' '}
+          {filteredRestaurants.length > 1 ? 'adresses' : 'adresse'}
+        </Text>
       </View>
 
       {error ? (
@@ -264,34 +310,71 @@ const handleOpsPress = () => {
   );
 
   const renderRestaurant = ({ item, index }) => {
-    const isPartner = item.orderMode === 'app_partner' || item.mode === 'PARTNER' || item.isPartner;
+    const isPartner =
+      item.orderMode === 'app_partner' ||
+      item.mode === 'PARTNER' ||
+      item.isPartner;
     const isOpen = item.isOpen !== false;
+    const nextOpeningLabel =
+      item.nextOpenTime || item.openingHours || 'Ouvre bientôt';
     const imageUrl =
-      item.image || item.coverImage || FALLBACK_FOOD_IMAGES[index % FALLBACK_FOOD_IMAGES.length];
+      item.coverImage ||
+      item.image ||
+      FALLBACK_FOOD_IMAGES[index % FALLBACK_FOOD_IMAGES.length];
     const prepTime = item.prepTimeAverage ?? item.avgPrepTime;
-    const landmark = item.addressDetails?.streetOrLandmark || item.address || 'Aïn Beïda';
+    const landmark =
+      item.addressDetails?.streetOrLandmark || item.address || 'Aïn Beïda';
 
     return (
       <TouchableOpacity
-        style={styles.restCard}
+        style={[styles.restCard, !isOpen && styles.restCardClosed]}
         activeOpacity={0.9}
         onPress={() => navigation.navigate('Restaurant', { restaurant: item })}
       >
         <View style={styles.coverWrap}>
-          <Image source={{ uri: imageUrl }} style={styles.coverImage} resizeMode="cover" />
-          <View style={styles.coverScrim} />
+          <Image
+            source={{ uri: imageUrl }}
+            style={[styles.coverImage, !isOpen && styles.coverImageClosed]}
+            resizeMode="cover"
+          />
+
+          {/* Layered bottom dark scrim (~0.76 at bottom) for crisp white titles over bright photos */}
+          <View style={styles.scrimTopSoft} />
+          <View style={styles.scrimMid} />
+          <View style={styles.scrimBottom} />
+
+          {/* Extra dim veil when closed */}
+          {!isOpen && <View style={styles.closedVeil} />}
+
           <View style={styles.coverTopRow}>
-            <View style={[styles.statusPill, isOpen ? styles.openPill : styles.closedPill]}>
-              <Text style={[styles.statusPillText, !isOpen && styles.closedPillText]}>
+            <View
+              style={[
+                styles.statusPill,
+                isOpen ? styles.openPill : styles.closedPill,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.statusPillText,
+                  !isOpen && styles.closedPillText,
+                ]}
+              >
                 {isOpen ? 'Ouvert' : 'Fermé'}
               </Text>
             </View>
-            {isPartner ? (
+
+            {!isOpen ? (
+              <View style={styles.nextOpenPill}>
+                <Ionicons name="time-outline" size={12} color="#FFFFFF" />
+                <Text style={styles.nextOpenText}>{nextOpeningLabel}</Text>
+              </View>
+            ) : isPartner ? (
               <View style={styles.partnerPill}>
                 <Text style={styles.partnerPillText}>Partenaire</Text>
               </View>
             ) : null}
           </View>
+
           <View style={styles.coverBottom}>
             <Text style={styles.restNameHero} numberOfLines={1}>
               {item.name}
@@ -304,15 +387,30 @@ const handleOpsPress = () => {
 
         <View style={styles.cardFooter}>
           <View style={styles.footerItem}>
-            <Ionicons name="bicycle-outline" size={16} color="#EA580C" />
-            <Text style={styles.footerText}>Livraison {formatDZD(item.deliveryFee ?? 200)}</Text>
+            <Ionicons
+              name="bicycle-outline"
+              size={16}
+              color={isOpen ? ORANGE : '#9CA3AF'}
+            />
+            <Text
+              style={[styles.footerText, !isOpen && styles.footerTextClosed]}
+            >
+              Livraison {formatDZD(item.deliveryFee ?? 200)}
+            </Text>
           </View>
-          {prepTime ? (
+
+          {!isOpen ? (
+            <View style={styles.footerItem}>
+              <Ionicons name="lock-closed-outline" size={14} color="#B91C1C" />
+              <Text style={styles.footerClosedHint}>{nextOpeningLabel}</Text>
+            </View>
+          ) : prepTime ? (
             <View style={styles.footerItem}>
               <Ionicons name="time-outline" size={16} color="#6B7280" />
               <Text style={styles.footerMuted}>~{prepTime} min</Text>
             </View>
           ) : null}
+
           <Ionicons name="chevron-forward" size={18} color="#9CA3AF" />
         </View>
       </TouchableOpacity>
@@ -322,8 +420,10 @@ const handleOpsPress = () => {
   if (loading) {
     return (
       <SafeAreaView style={styles.center}>
-        <ActivityIndicator size="large" color="#EA580C" />
-        <Text style={{ marginTop: 10, color: '#6B7280' }}>Préparation du menu…</Text>
+        <ActivityIndicator size="large" color={ORANGE} />
+        <Text style={{ marginTop: 10, color: '#6B7280' }}>
+          Préparation du menu…
+        </Text>
       </SafeAreaView>
     );
   }
@@ -339,27 +439,41 @@ const handleOpsPress = () => {
           !error ? (
             <View style={styles.emptyBox}>
               <Ionicons name="storefront-outline" size={38} color="#9CA3AF" />
-              <Text style={styles.emptyText}>Aucun restaurant ne correspond à ce filtre.</Text>
+              <Text style={styles.emptyText}>
+                {showFilters
+                  ? 'Aucun restaurant ne correspond à ce filtre.'
+                  : 'Aucun restaurant disponible pour le moment.'}
+              </Text>
             </View>
           ) : null
         }
-        contentContainerStyle={[styles.listContent, totalItems > 0 && { paddingBottom: 100 }]}
+        contentContainerStyle={[
+          styles.listContent,
+          totalItems > 0 && { paddingBottom: 104 },
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => fetchData(true)}
-            colors={['#EA580C']}
+            colors={[ORANGE]}
           />
         }
       />
 
+      {/* Clean Floating Cart Pill */}
       {totalItems > 0 && (
-        <TouchableOpacity style={styles.cartBar} onPress={() => navigation.navigate('Cart')}>
-          <View style={styles.cartCount}>
-            <Text style={styles.cartCountText}>{totalItems}</Text>
+        <TouchableOpacity
+          style={styles.cartPill}
+          onPress={() => navigation.navigate('Cart')}
+          activeOpacity={0.9}
+        >
+          <View style={styles.cartLeft}>
+            <View style={styles.cartBadge}>
+              <Text style={styles.cartBadgeText}>{totalItems}</Text>
+            </View>
+            <Text style={styles.cartLabel}>Panier</Text>
           </View>
-          <Text style={styles.cartBarText}>Voir la facture</Text>
-          <Text style={styles.cartBarPrice}>{formatDZD(total)}</Text>
+          <Text style={styles.cartPrice}>{formatDZD(total)}</Text>
         </TouchableOpacity>
       )}
     </SafeAreaView>
@@ -368,11 +482,21 @@ const handleOpsPress = () => {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#FAFAFA' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FAFAFA' },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FAFAFA',
+  },
   listContent: { padding: 16, paddingBottom: 24 },
-  topBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 },
-  greeting: { fontSize: 19, fontWeight: '800', color: '#111827' },
-  locationRow: { fontSize: 12, color: '#6B7280', marginTop: 2 },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 16,
+  },
+  greeting: { fontSize: 20, fontWeight: '800', color: '#111827' },
+  locationRow: { fontSize: 12.5, color: '#6B7280', marginTop: 2 },
   opsBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -382,7 +506,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 10,
   },
-  opsBtnText: { fontSize: 12, fontWeight: '700', color: '#EA580C' },
+  opsBtnText: { fontSize: 12.5, fontWeight: '700', color: ORANGE },
   iconBtn: {
     width: 38,
     height: 38,
@@ -414,7 +538,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E5E7EB',
   },
-  chipActive: { backgroundColor: '#EA580C', borderColor: '#EA580C' },
+  chipActive: { backgroundColor: ORANGE, borderColor: ORANGE },
   chipText: { fontSize: 13, fontWeight: '600', color: '#374151' },
   chipTextActive: { color: '#FFFFFF' },
   section: { marginBottom: 16 },
@@ -424,8 +548,13 @@ const styles = StyleSheet.create({
     alignItems: 'baseline',
     marginBottom: 10,
   },
-  sectionTitle: { fontSize: 16, fontWeight: '800', color: '#111827', marginBottom: 10 },
-  countLabel: { fontSize: 12, color: '#6B7280', fontWeight: '600' },
+  sectionTitle: {
+    fontSize: 16.5,
+    fontWeight: '800',
+    color: '#111827',
+    marginBottom: 8,
+  },
+  countLabel: { fontSize: 12.5, color: '#6B7280', fontWeight: '600' },
   orderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -440,22 +569,56 @@ const styles = StyleSheet.create({
   orderSub: { fontSize: 12, color: '#6B7280', marginTop: 2 },
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   badgeText: { fontSize: 11, fontWeight: '700' },
+
+  // Restaurant Hero Cards
   restCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
-    marginBottom: 14,
+    marginBottom: 15,
     overflow: 'hidden',
     elevation: 2,
     shadowColor: '#000',
     shadowOpacity: 0.06,
     shadowRadius: 8,
   },
-  coverWrap: { height: 176, width: '100%', position: 'relative', backgroundColor: '#1F2937' },
-  coverImage: { width: '100%', height: '100%' },
-  coverScrim: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(17, 24, 39, 0.35)',
+  restCardClosed: {
+    opacity: 0.88,
   },
+  coverWrap: {
+    height: 184,
+    width: '100%',
+    position: 'relative',
+    backgroundColor: '#111827',
+  },
+  coverImage: { width: '100%', height: '100%' },
+  coverImageClosed: { opacity: 0.5 },
+
+  // Multi-band bottom gradient scrim (darkest at bottom for crisp white text)
+  scrimTopSoft: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0, 0, 0, 0.14)',
+  },
+  scrimMid: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '62%',
+    backgroundColor: 'rgba(0, 0, 0, 0.34)',
+  },
+  scrimBottom: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '44%',
+    backgroundColor: 'rgba(0, 0, 0, 0.52)',
+  },
+  closedVeil: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(17, 24, 39, 0.32)',
+  },
+
   coverTopRow: {
     position: 'absolute',
     top: 12,
@@ -463,12 +626,23 @@ const styles = StyleSheet.create({
     right: 12,
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
   },
   statusPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   openPill: { backgroundColor: '#DCFCE7' },
   closedPill: { backgroundColor: '#FEE2E2' },
-  statusPillText: { fontSize: 11, fontWeight: '800', color: '#15803D' },
+  statusPillText: { fontSize: 11.5, fontWeight: '800', color: '#15803D' },
   closedPillText: { color: '#B91C1C' },
+  nextOpenPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(17, 24, 39, 0.78)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  nextOpenText: { fontSize: 11, fontWeight: '700', color: '#FFFFFF' },
   partnerPill: {
     backgroundColor: 'rgba(234, 88, 12, 0.92)',
     paddingHorizontal: 10,
@@ -476,9 +650,25 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   partnerPillText: { fontSize: 11, fontWeight: '700', color: '#FFFFFF' },
-  coverBottom: { position: 'absolute', left: 14, right: 14, bottom: 12 },
-  restNameHero: { fontSize: 19, fontWeight: '800', color: '#FFFFFF' },
-  restMetaHero: { fontSize: 12, color: '#F3F4F6', marginTop: 2 },
+
+  coverBottom: { position: 'absolute', left: 14, right: 14, bottom: 13 },
+  restNameHero: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    textShadowColor: 'rgba(0, 0, 0, 0.55)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  restMetaHero: {
+    fontSize: 12.5,
+    color: '#F3F4F6',
+    marginTop: 2,
+    textShadowColor: 'rgba(0, 0, 0, 0.55)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+
   cardFooter: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -488,7 +678,10 @@ const styles = StyleSheet.create({
   },
   footerItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   footerText: { fontSize: 13, fontWeight: '700', color: '#111827' },
+  footerTextClosed: { color: '#6B7280' },
   footerMuted: { fontSize: 13, color: '#6B7280', fontWeight: '500' },
+  footerClosedHint: { fontSize: 12.5, color: '#B91C1C', fontWeight: '700' },
+
   errorBox: {
     backgroundColor: '#FEE2E2',
     padding: 12,
@@ -502,29 +695,37 @@ const styles = StyleSheet.create({
   retryText: { color: '#B91C1C', fontWeight: '700', marginLeft: 10 },
   emptyBox: { alignItems: 'center', paddingVertical: 40 },
   emptyText: { marginTop: 10, color: '#6B7280', fontSize: 14 },
-  cartBar: {
+
+  // Clean Floating Cart Pill
+  cartPill: {
     position: 'absolute',
     left: 16,
     right: 16,
-    bottom: 20,
-    backgroundColor: '#EA580C',
-    borderRadius: 16,
-    paddingHorizontal: 16,
+    bottom: 18,
+    backgroundColor: ORANGE,
+    borderRadius: 999,
+    paddingHorizontal: 18,
     paddingVertical: 14,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     elevation: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.16,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
   },
-  cartCount: {
+  cartLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  cartBadge: {
     backgroundColor: 'rgba(255,255,255,0.24)',
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    minWidth: 26,
+    height: 26,
+    paddingHorizontal: 7,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
   },
-  cartCountText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
-  cartBarText: { flex: 1, color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
-  cartBarPrice: { color: '#FFFFFF', fontWeight: '800', fontSize: 15 },
+  cartBadgeText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
+  cartLabel: { color: '#FFFFFF', fontWeight: '800', fontSize: 15.5 },
+  cartPrice: { color: '#FFFFFF', fontWeight: '800', fontSize: 15.5 },
 });

@@ -1,385 +1,1403 @@
-import React, { useCallback, useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Image,
-  ScrollView,
-  StyleSheet,
-  Switch,
+  View,
   Text,
   TextInput,
   TouchableOpacity,
-  View,
+  ScrollView,
+  StyleSheet,
+  Alert,
+  ActivityIndicator,
+  Modal,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from '@react-navigation/native';
-import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
 import { api } from '../config/api';
-import { formatDZD } from '../utils/orderStatus';
+import { useAuth } from '../context/AuthContext';
 
-const CATEGORIES = ['Tacos', 'Pizza', 'Burger', 'Grillades', 'Traditionnel', 'Autre'];
+const ORANGE = '#EA580C';
+const BG = '#FAFAFA';
+const CARD = '#FFFFFF';
+const TEXT = '#18181B';
+const MUTED = '#71717A';
+const BORDER = '#E4E4E7';
+
+const TOTAL_STEPS = 5;
+const DEFAULT_COORDS = [7.3928, 35.7964]; // Aïn Beïda [longitude, latitude]
+
+const SHOP_TYPES = [
+  { id: 'Pizzeria', label: '🍕 Pizzeria' },
+  { id: 'Fast Food', label: '🍔 Fast Food' },
+  { id: 'Tacos & Sandwichs', label: '🌮 Tacos & Sandwichs' },
+  { id: 'Jus & Boissons', label: '🥤 Jus & Boissons' },
+  { id: 'Café & Matcha', label: '🍵 Café & Matcha' },
+  { id: 'Crêpes & Pancakes', label: '🥞 Crêpes & Pancakes' },
+  { id: 'Pâtisserie', label: '🍰 Pâtisserie' },
+  { id: 'Glaces', label: '🍦 Glaces' },
+  { id: 'Plats Maison', label: '🍲 Plats Maison' },
+  { id: 'Autre', label: '✨ Autre' },
+];
+
+const MENU_CATEGORIES = [
+  'Populaire',
+  'Plats',
+  'Pizza & Tacos',
+  'Boissons',
+  'Chaud (Café / Matcha)',
+  'Crêpes & Pancakes',
+  'Desserts',
+  'Suppléments',
+];
+
+function safeNavigate(navigation, routeName, params) {
+  const state = navigation.getState?.();
+  if (state?.routeNames?.includes(routeName)) {
+    navigation.navigate(routeName, params);
+    return true;
+  }
+  const parent = navigation.getParent?.();
+  if (parent?.getState?.()?.routeNames?.includes(routeName)) {
+    parent.navigate(routeName, params);
+    return true;
+  }
+  return false;
+}
 
 export default function RestaurantSetupScreen({ navigation }) {
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [restaurant, setRestaurant] = useState(null);
+  const { logout } = useAuth();
+  const canGoBackScreen = navigation.canGoBack();
 
-  // Restaurant profile fields
-  const [name, setName] = useState('');
-  const [category, setCategory] = useState('Tacos');
+  // 'loading' | 'wizard' | 'pending' | 'approved'
+  const [viewMode, setViewMode] = useState('loading');
+  const [step, setStep] = useState(1);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Existing restaurant info
+  const [restaurantId, setRestaurantId] = useState(null);
+  const [isApproved, setIsApproved] = useState(false);
+
+  // Wizard state (kept across steps)
+  const [shopName, setShopName] = useState('');
+  const [shopPhoto, setShopPhoto] = useState('');
+  const [selectedTypes, setSelectedTypes] = useState([]);
+  const [customType, setCustomType] = useState('');
+  const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
-  const [coverImage, setCoverImage] = useState('');
-  const [deliveryFee, setDeliveryFee] = useState('200');
-  const [isOpen, setIsOpen] = useState(true);
-
-  // Menu items state
+  const [city, setCity] = useState('Aïn Beïda');
+  const [coords, setCoords] = useState(null); // [longitude, latitude]
+  const [locating, setLocating] = useState(false);
   const [menuItems, setMenuItems] = useState([]);
-  const [itemName, setItemName] = useState('');
-  const [itemDesc, setItemDesc] = useState('');
-  const [itemPrice, setItemPrice] = useState('');
-  const [addingItem, setAddingItem] = useState(false);
 
-  const loadMyRestaurant = useCallback(async () => {
-    setLoading(true);
+  // Step 4 modal state
+  const [itemModalVisible, setItemModalVisible] = useState(false);
+  const [editingIndex, setEditingIndex] = useState(null);
+  const [itemPhoto, setItemPhoto] = useState('');
+  const [itemName, setItemName] = useState('');
+  const [itemCategory, setItemCategory] = useState('Populaire');
+  const [itemDescription, setItemDescription] = useState('');
+  const [itemPrice, setItemPrice] = useState('');
+
+  const loadExistingShop = useCallback(async () => {
     try {
+      setViewMode('loading');
       const res = await api.get('/restaurants/mine');
       const data = res.data?.restaurant || res.data;
+
       if (data && data._id) {
-        setRestaurant(data);
-        setName(data.name || '');
-        setCategory(data.category || 'Tacos');
-        setAddress(data.address || '');
-        setCoverImage(data.coverImage || data.image || '');
-        setDeliveryFee(String(data.deliveryFee ?? 200));
-        setIsOpen(data.isOpen !== false);
-        setMenuItems(Array.isArray(data.menu) ? data.menu : []);
+        setRestaurantId(data._id);
+        setIsApproved(Boolean(data.isApproved));
+        setShopName(data.name || '');
+        setShopPhoto(data.coverImage || data.image || '');
+        setPhone(data.phone || '');
+
+        const addrText =
+          typeof data.addressDetails === 'string'
+            ? data.addressDetails
+            : data.addressDetails?.streetOrLandmark || data.address || '';
+        setAddress(addrText);
+        setCity(data.addressDetails?.city || 'Aïn Beïda');
+
+        if (
+          Array.isArray(data.location?.coordinates) &&
+          data.location.coordinates.length === 2
+        ) {
+          setCoords(data.location.coordinates);
+        }
+
+        const cats = Array.isArray(data.categories)
+          ? data.categories
+          : data.category
+          ? [data.category]
+          : [];
+        const known = SHOP_TYPES.map((t) => t.id);
+        setSelectedTypes(cats.filter((c) => known.includes(c)));
+        setCustomType(cats.find((c) => !known.includes(c)) || '');
+
+        const rawMenu = res.data?.menu || data.menu || [];
+        setMenuItems(
+          rawMenu.map((m) => ({
+            _id: m._id,
+            localId: m._id || `${Date.now()}-${Math.random()}`,
+            name: m.name || '',
+            category: m.category || 'Populaire',
+            description: m.description || '',
+            price: Number(m.price) || 0,
+            image: m.image || '',
+          }))
+        );
+
+        setViewMode(data.isApproved ? 'approved' : 'pending');
       } else {
-        setRestaurant(null);
+        setViewMode('wizard');
+        setStep(1);
       }
     } catch (err) {
-      // 404 simply means the owner hasn't created their restaurant yet
-      if (err.response?.status !== 404) {
+      if (err?.response?.status === 404) {
+        setViewMode('wizard');
+        setStep(1);
+      } else {
         Alert.alert(
           'Erreur',
-          err.response?.data?.message || 'Impossible de charger votre restaurant.'
+          err?.response?.data?.message ||
+            err?.message ||
+            'Impossible de charger votre boutique.'
         );
+        setViewMode('wizard');
       }
-      setRestaurant(null);
-    } finally {
-      setLoading(false);
     }
   }, []);
 
-  useFocusEffect(
-    useCallback(() => {
-      loadMyRestaurant();
-    }, [loadMyRestaurant])
-  );
+  useEffect(() => {
+    loadExistingShop();
+  }, [loadExistingShop]);
 
-  const handleSaveProfile = async () => {
-    if (!name.trim()) {
-      Alert.alert('Nom requis', 'Veuillez entrer le nom de votre restaurant.');
+  // --- Shared Photo Picker (returns base64 data URI) ---
+  const pickPhotoAsDataUri = async (aspect = [4, 3]) => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert(
+          'Permission requise',
+          'Autorisez l’accès aux photos pour ajouter une image.'
+        );
+        return null;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect,
+        quality: 0.35,
+        base64: true,
+      });
+
+      if (!result.canceled && result.assets?.[0]) {
+        const asset = result.assets[0];
+        return asset.base64
+          ? `data:image/jpeg;base64,${asset.base64}`
+          : asset.uri;
+      }
+      return null;
+    } catch {
+      Alert.alert('Erreur', 'Impossible d’ouvrir la galerie photo.');
+      return null;
+    }
+  };
+
+  const handlePickShopPhoto = async () => {
+    const uri = await pickPhotoAsDataUri([16, 9]);
+    if (uri) setShopPhoto(uri);
+  };
+
+  const handlePickPhoto = async () => {
+    const uri = await pickPhotoAsDataUri([4, 3]);
+    if (uri) setItemPhoto(uri);
+  };
+
+  // --- One-Tap GPS Location ---
+  const handleDetectGPS = async () => {
+    try {
+      setLocating(true);
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert(
+          'GPS désactivé',
+          'Autorisez la localisation pour enregistrer automatiquement la position de votre boutique.'
+        );
+        return;
+      }
+
+      const pos = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+
+      const { latitude, longitude } = pos.coords;
+      setCoords([longitude, latitude]);
+
+      try {
+        const places = await Location.reverseGeocodeAsync({
+          latitude,
+          longitude,
+        });
+        const place = places?.[0];
+        if (place) {
+          if (place.city || place.subregion) {
+            setCity(place.city || place.subregion);
+          }
+          if (!address.trim()) {
+            const parts = [place.street, place.district, place.name].filter(
+              Boolean
+            );
+            if (parts.length > 0) {
+              setAddress(parts.slice(0, 2).join(', '));
+            }
+          }
+        }
+      } catch {
+        // Optional reverse geocode
+      }
+    } catch {
+      Alert.alert(
+        'Position introuvable',
+        'Activez le GPS de votre téléphone et réessayez.'
+      );
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  // --- Step Navigation ---
+  const handleNext = () => {
+    if (step === 1 && !shopName.trim()) {
+      Alert.alert(
+        'Nom requis',
+        'Écrivez le nom de votre restaurant ou boutique.'
+      );
+      return;
+    }
+    if (step === 2 && getFinalCategories().length === 0) {
+      Alert.alert('Type requis', 'Choisissez au moins un type de boutique.');
+      return;
+    }
+    if (step === 3) {
+      if (!phone.trim() || !address.trim()) {
+        Alert.alert(
+          'Informations requises',
+          'Entrez votre numéro de téléphone et votre adresse.'
+        );
+        return;
+      }
+    }
+    if (step === 4 && menuItems.length === 0) {
+      Alert.alert('Menu vide', 'Ajoutez au moins un article avant de continuer.');
       return;
     }
 
-    const payload = {
-      name: name.trim(),
-      category,
-      address: address.trim(),
-      coverImage: coverImage.trim(),
-      deliveryFee: Math.max(0, Number(deliveryFee) || 200),
-      isOpen,
+    if (step < TOTAL_STEPS) {
+      setStep((s) => s + 1);
+    }
+  };
+
+  const handleBack = () => {
+    if (step > 1) {
+      setStep((s) => s - 1);
+    } else if (restaurantId) {
+      setViewMode(isApproved ? 'approved' : 'pending');
+    } else if (canGoBackScreen) {
+      navigation.goBack();
+    }
+  };
+
+  const toggleShopType = (id) => {
+    setSelectedTypes((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const getFinalCategories = () => {
+    const list = selectedTypes.filter((t) => t !== 'Autre');
+    if (customType.trim()) list.push(customType.trim());
+    return list;
+  };
+
+  // --- Menu Item Modal Helpers ---
+  const resetItemForm = () => {
+    setEditingIndex(null);
+    setItemPhoto('');
+    setItemName('');
+    setItemCategory('Populaire');
+    setItemDescription('');
+    setItemPrice('');
+  };
+
+  const openAddItemModal = () => {
+    resetItemForm();
+    setItemModalVisible(true);
+  };
+
+  const openEditItemModal = (index) => {
+    const item = menuItems[index];
+    setEditingIndex(index);
+    setItemPhoto(item.image || '');
+    setItemName(item.name || '');
+    setItemCategory(item.category || 'Populaire');
+    setItemDescription(item.description || '');
+    setItemPrice(String(item.price || ''));
+    setItemModalVisible(true);
+  };
+
+  const saveModalItem = (addAnother = false) => {
+    const numericPrice = Number(itemPrice.replace(/[^0-9.]/g, ''));
+    if (!itemName.trim()) {
+      Alert.alert(
+        'Nom requis',
+        'Entrez le nom du plat (ex: Pizza, Tacos, Matcha...).'
+      );
+      return;
+    }
+    if (!itemPrice.trim() || isNaN(numericPrice) || numericPrice <= 0) {
+      Alert.alert('Prix requis', 'Entrez un prix valide en DA.');
+      return;
+    }
+
+    const existing = editingIndex !== null ? menuItems[editingIndex] : null;
+    const builtItem = {
+      _id: existing?._id,
+      localId: existing?.localId || `${Date.now()}-${Math.random()}`,
+      name: itemName.trim(),
+      category: itemCategory,
+      description: itemDescription.trim(),
+      price: Math.round(numericPrice),
+      image: itemPhoto,
     };
 
-    setSaving(true);
-    try {
-      let res;
-      if (restaurant?._id) {
-        res = await api.patch(`/restaurants/${restaurant._id}`, payload);
-      } else {
-        res = await api.post('/restaurants', payload);
-      }
-      const saved = res.data?.restaurant || res.data;
-      setRestaurant(saved);
-      Alert.alert('Succès', 'Profil du restaurant enregistré.');
-    } catch (err) {
-      Alert.alert(
-        'Erreur',
-        err.response?.data?.message || err.message || "Impossible d'enregistrer le restaurant."
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleAddMenuItem = async () => {
-    if (!restaurant?._id) {
-      Alert.alert('Enregistrez d’abord', 'Sauvegardez le profil de votre restaurant avant d’ajouter des plats.');
-      return;
-    }
-    const priceNum = Number(itemPrice);
-    if (!itemName.trim() || !Number.isFinite(priceNum) || priceNum <= 0) {
-      Alert.alert('Champs invalides', 'Entrez un nom de plat et un prix valide en DZD.');
-      return;
-    }
-
-    setAddingItem(true);
-    try {
-      const res = await api.post(`/restaurants/${restaurant._id}/menu`, {
-        name: itemName.trim(),
-        description: itemDesc.trim(),
-        price: priceNum,
-        isAvailable: true,
-      });
-      const created = res.data?.item || res.data;
-      setMenuItems((prev) => [...prev, created]);
-      setItemName('');
-      setItemDesc('');
-      setItemPrice('');
-    } catch (err) {
-      Alert.alert(
-        'Erreur',
-        err.response?.data?.message || err.message || "Impossible d'ajouter le plat."
-      );
-    } finally {
-      setAddingItem(false);
-    }
-  };
-
-  const handleToggleItem = async (item) => {
-    const itemId = item._id || item.id;
-    const nextState = item.isAvailable === false;
-    try {
-      await api.patch(`/restaurants/${restaurant._id}/menu/${itemId}`, {
-        isAvailable: nextState,
-      });
+    if (editingIndex !== null) {
       setMenuItems((prev) =>
-        prev.map((m) => ((m._id || m.id) === itemId ? { ...m, isAvailable: nextState } : m))
+        prev.map((m, idx) => (idx === editingIndex ? builtItem : m))
       );
-    } catch (err) {
-      Alert.alert('Erreur', err.response?.data?.message || 'Mise à jour impossible.');
+    } else {
+      setMenuItems((prev) => [...prev, builtItem]);
+    }
+
+    if (addAnother) {
+      resetItemForm();
+    } else {
+      resetItemForm();
+      setItemModalVisible(false);
     }
   };
 
-  if (loading) {
+  const handleDeleteItem = (index) => {
+    Alert.alert('Supprimer', `Retirer "${menuItems[index].name}" du menu ?`, [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Supprimer',
+        style: 'destructive',
+        onPress: () =>
+          setMenuItems((prev) => prev.filter((_, idx) => idx !== index)),
+      },
+    ]);
+  };
+
+  // --- Final Submit (Step 5 -> Backend) ---
+  const handleSubmitAll = async () => {
+    const categories = getFinalCategories();
+    const mainPhoto = shopPhoto || menuItems.find((m) => m.image)?.image || '';
+
+    const shopPayload = {
+      name: shopName.trim(),
+      phone: phone.trim(),
+      coverImage: mainPhoto,
+      image: mainPhoto,
+      addressDetails: {
+        streetOrLandmark: address.trim(),
+        city: city.trim() || 'Aïn Beïda',
+      },
+      location: {
+        type: 'Point',
+        coordinates: coords || DEFAULT_COORDS,
+      },
+      categories,
+      category: categories[0] || 'Autre',
+      prepTimeAverage: 20,
+      deliveryFee: 200,
+      isOpen: true,
+    };
+
+    try {
+      setSubmitting(true);
+      let activeRestaurantId = restaurantId;
+      let nextApproved = isApproved;
+
+      if (activeRestaurantId) {
+        await api.patch(`/restaurants/${activeRestaurantId}`, shopPayload);
+      } else {
+        const res = await api.post('/restaurants', shopPayload);
+        const created = res.data?.restaurant || res.data;
+        activeRestaurantId = created?._id;
+        nextApproved = Boolean(created?.isApproved);
+        setRestaurantId(activeRestaurantId);
+        setIsApproved(nextApproved);
+      }
+
+      if (activeRestaurantId && menuItems.length > 0) {
+        const updatedList = [];
+        for (const item of menuItems) {
+          const itemPayload = {
+            name: item.name,
+            price: item.price,
+            category: item.category,
+            description: item.description,
+            image: item.image,
+            isAvailable: true,
+          };
+
+          if (item._id) {
+            await api.patch(
+              `/restaurants/${activeRestaurantId}/menu/${item._id}`,
+              itemPayload
+            );
+            updatedList.push(item);
+          } else {
+            const createdItemRes = await api.post(
+              `/restaurants/${activeRestaurantId}/menu`,
+              itemPayload
+            );
+            const saved = createdItemRes.data?.item || createdItemRes.data;
+            updatedList.push({ ...item, _id: saved?._id });
+          }
+        }
+        setMenuItems(updatedList);
+      }
+
+      setShopPhoto(mainPhoto);
+      setViewMode(nextApproved ? 'approved' : 'pending');
+    } catch (err) {
+      Alert.alert(
+        'Erreur d’envoi',
+        err?.response?.data?.message ||
+          err?.message ||
+          'Vérifiez votre connexion puis réessayez.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (viewMode === 'loading') {
     return (
-      <SafeAreaView style={styles.center}>
-        <ActivityIndicator size="large" color="#EA580C" />
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color={ORANGE} />
+      </View>
+    );
+  }
+
+  // --- PENDING / APPROVED SCREEN ---
+  if (viewMode === 'pending' || viewMode === 'approved') {
+    const approved = viewMode === 'approved';
+    return (
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+        <View style={styles.topBar}>
+          {canGoBackScreen ? (
+            <TouchableOpacity
+              style={styles.iconBtn}
+              onPress={() => navigation.goBack()}
+            >
+              <Text style={styles.iconBtnText}>←</Text>
+            </TouchableOpacity>
+          ) : (
+            <View style={{ width: 40 }} />
+          )}
+          <Text style={styles.topBarTitle}>{shopName || 'Ma Boutique'}</Text>
+          {!canGoBackScreen ? (
+            <TouchableOpacity style={styles.logoutPill} onPress={logout}>
+              <Text style={styles.logoutPillText}>Quitter</Text>
+            </TouchableOpacity>
+          ) : (
+            <View style={{ width: 40 }} />
+          )}
+        </View>
+
+        <ScrollView contentContainerStyle={styles.statusContainer}>
+          <View style={styles.statusCard}>
+            <Text style={styles.statusEmoji}>{approved ? '🎉' : '⏳'}</Text>
+            <Text style={styles.statusTitle}>
+              {approved ? 'Boutique validée !' : 'En attente de validation'}
+            </Text>
+            <Text style={styles.statusSubtitle}>
+              {approved
+                ? 'Votre boutique est visible par les clients à Aïn Beïda. Vous pouvez gérer vos commandes.'
+                : 'Merci ! Votre boutique et votre menu ont bien été envoyés. L’équipe valide votre compte très bientôt.'}
+            </Text>
+
+            <View style={styles.miniSummary}>
+              <Text style={styles.miniSummaryText}>🏪 {shopName}</Text>
+              <Text style={styles.miniSummaryText}>
+                📋 {menuItems.length} article(s) au menu
+              </Text>
+              <Text style={styles.miniSummaryText}>
+                📍 {address} ({city})
+              </Text>
+            </View>
+
+            {approved && (
+              <TouchableOpacity
+                style={styles.primaryBtn}
+                onPress={() => {
+                  const ok = safeNavigate(navigation, 'Ops');
+                  if (!ok) {
+                    Alert.alert(
+                      'Info',
+                      'L’écran Commandes n’est pas disponible sur ce compte.'
+                    );
+                  }
+                }}
+              >
+                <Text style={styles.primaryBtnText}>Voir mes commandes →</Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={approved ? styles.secondaryBtn : styles.primaryBtn}
+              onPress={loadExistingShop}
+            >
+              <Text
+                style={
+                  approved ? styles.secondaryBtnText : styles.primaryBtnText
+                }
+              >
+                Actualiser le statut
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.secondaryBtn}
+              onPress={() => {
+                setStep(1);
+                setViewMode('wizard');
+              }}
+            >
+              <Text style={styles.secondaryBtnText}>
+                Modifier ma boutique / mon menu
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
       </SafeAreaView>
     );
   }
 
+  // --- WIZARD FLOW ---
+  const progressPercent = (step / TOTAL_STEPS) * 100;
+
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        {/* Header shortcut to Ops */}
-        <View style={styles.topRow}>
-          <Text style={styles.heading}>
-            {restaurant ? 'Gérer mon restaurant' : 'Créer mon restaurant'}
-          </Text>
-          <TouchableOpacity style={styles.opsBtn} onPress={() => navigation.navigate('Ops')}>
-            <Ionicons name="receipt-outline" size={16} color="#EA580C" />
-            <Text style={styles.opsBtnText}>Commandes</Text>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <View style={styles.topBar}>
+        {step > 1 || canGoBackScreen || restaurantId ? (
+          <TouchableOpacity style={styles.iconBtn} onPress={handleBack}>
+            <Text style={styles.iconBtnText}>←</Text>
           </TouchableOpacity>
-        </View>
+        ) : (
+          <View style={{ width: 40 }} />
+        )}
 
-        {/* Profile Form */}
-        <View style={styles.card}>
-          <Text style={styles.label}>Nom du restaurant *</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Ex: Tacos El Bahia"
-            value={name}
-            onChangeText={setName}
-          />
+        <Text style={styles.stepIndicator}>
+          Étape {step} sur {TOTAL_STEPS}
+        </Text>
 
-          <Text style={styles.label}>Catégorie / Spécialité</Text>
-          <View style={styles.chipRow}>
-            {CATEGORIES.map((cat) => (
+        {!canGoBackScreen ? (
+          <TouchableOpacity style={styles.logoutPill} onPress={logout}>
+            <Text style={styles.logoutPillText}>Quitter</Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={{ width: 40 }} />
+        )}
+      </View>
+
+      <View style={styles.progressTrack}>
+        <View style={[styles.progressFill, { width: `${progressPercent}%` }]} />
+      </View>
+
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={styles.wizardScroll}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* STEP 1: SHOP NAME + MAIN COVER PHOTO */}
+          {step === 1 && (
+            <View style={styles.stepCard}>
+              <Text style={styles.bigQuestion}>
+                Bienvenue 👋{'\n'}Quel est le nom de votre restaurant ou
+                boutique ?
+              </Text>
+              <Text style={styles.helperText}>
+                Ce nom et cette photo seront affichés aux clients sur la page
+                d’accueil.
+              </Text>
+
+              <TextInput
+                style={styles.bigInput}
+                placeholder="Ex: Pizzeria El Bahdja, Matcha House..."
+                placeholderTextColor="#A1A1AA"
+                value={shopName}
+                onChangeText={setShopName}
+              />
+
+              <Text style={styles.label}>Photo principale de la boutique</Text>
               <TouchableOpacity
-                key={cat}
-                style={[styles.chip, category === cat && styles.chipActive]}
-                onPress={() => setCategory(cat)}
+                style={[styles.photoPicker, { height: 155 }]}
+                onPress={handlePickShopPhoto}
               >
-                <Text style={[styles.chipText, category === cat && styles.chipTextActive]}>
-                  {cat}
+                {shopPhoto ? (
+                  <Image
+                    source={{ uri: shopPhoto }}
+                    style={styles.photoPreview}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View style={styles.photoPlaceholder}>
+                    <Text style={{ fontSize: 30 }}>🏪</Text>
+                    <Text style={styles.photoPlaceholderText}>
+                      Choisir la photo de couverture (16:9)
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {/* STEP 2: SHOP TYPE */}
+          {step === 2 && (
+            <View style={styles.stepCard}>
+              <Text style={styles.bigQuestion}>
+                Que vendez-vous dans « {shopName} » ?
+              </Text>
+              <Text style={styles.helperText}>
+                Choisissez une ou plusieurs catégories.
+              </Text>
+
+              <View style={styles.chipsWrap}>
+                {SHOP_TYPES.map((type) => {
+                  const active = selectedTypes.includes(type.id);
+                  return (
+                    <TouchableOpacity
+                      key={type.id}
+                      style={[styles.chip, active && styles.chipActive]}
+                      onPress={() => toggleShopType(type.id)}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          active && styles.chipTextActive,
+                        ]}
+                      >
+                        {type.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.label}>Autre spécialité (optionnel)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ex: Bubble Tea, Gaufres, Smoothies..."
+                placeholderTextColor="#A1A1AA"
+                value={customType}
+                onChangeText={setCustomType}
+              />
+            </View>
+          )}
+
+          {/* STEP 3: PHONE, GPS & ADDRESS */}
+          {step === 3 && (
+            <View style={styles.stepCard}>
+              <Text style={styles.bigQuestion}>
+                Comment vous contacter et vous trouver ?
+              </Text>
+              <Text style={styles.helperText}>
+                Appuyez sur le bouton GPS quand vous êtes dans votre boutique
+                pour guider les livreurs facilement.
+              </Text>
+
+              <TouchableOpacity
+                style={[styles.gpsBtn, coords && styles.gpsBtnSuccess]}
+                onPress={handleDetectGPS}
+                disabled={locating}
+              >
+                {locating ? (
+                  <ActivityIndicator color={ORANGE} />
+                ) : (
+                  <>
+                    <Text style={styles.gpsEmoji}>{coords ? '✅' : '📍'}</Text>
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={[
+                          styles.gpsTitle,
+                          coords && styles.gpsTitleSuccess,
+                        ]}
+                      >
+                        {coords
+                          ? 'Position GPS enregistrée'
+                          : 'Utiliser ma position GPS'}
+                      </Text>
+                      <Text style={styles.gpsSub}>
+                        {coords
+                          ? `${coords[1].toFixed(5)}, ${coords[0].toFixed(5)} • Appuyer pour actualiser`
+                          : 'Recommandé pour les livreurs'}
+                      </Text>
+                    </View>
+                  </>
+                )}
+              </TouchableOpacity>
+
+              <Text style={styles.label}>Numéro de téléphone *</Text>
+              <TextInput
+                style={styles.bigInput}
+                placeholder="05 / 06 / 07 ..."
+                placeholderTextColor="#A1A1AA"
+                keyboardType="phone-pad"
+                value={phone}
+                onChangeText={setPhone}
+              />
+
+              <Text style={styles.label}>Adresse / Repère ({city}) *</Text>
+              <TextInput
+                style={[
+                  styles.bigInput,
+                  { minHeight: 84, textAlignVertical: 'top' },
+                ]}
+                placeholder="Quartier, rue ou repère connu..."
+                placeholderTextColor="#A1A1AA"
+                multiline
+                value={address}
+                onChangeText={setAddress}
+              />
+            </View>
+          )}
+
+          {/* STEP 4: ADD MENU */}
+          {step === 4 && (
+            <View>
+              <Text style={styles.bigQuestion}>Ajoutez votre menu</Text>
+              <Text style={styles.helperText}>
+                Ajoutez vos plats, boissons ou desserts avec leur prix en DA.
+              </Text>
+
+              <TouchableOpacity
+                style={styles.bigAddBtn}
+                onPress={openAddItemModal}
+              >
+                <Text style={styles.bigAddPlus}>+</Text>
+                <Text style={styles.bigAddText}>
+                  Ajouter un article au menu
                 </Text>
               </TouchableOpacity>
-            ))}
-          </View>
 
-          <Text style={styles.label}>Adresse / Repère (Aïn Beïda)</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Ex: Centre-ville, près de la poste"
-            value={address}
-            onChangeText={setAddress}
-          />
-
-          <Text style={styles.label}>URL de l’image de couverture</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="https://..."
-            value={coverImage}
-            onChangeText={setCoverImage}
-            autoCapitalize="none"
-          />
-          {coverImage.trim() ? (
-            <Image source={{ uri: coverImage.trim() }} style={styles.previewImg} />
-          ) : null}
-
-          <Text style={styles.label}>Frais de livraison (DZD)</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="200"
-            value={deliveryFee}
-            onChangeText={setDeliveryFee}
-            keyboardType="numeric"
-          />
-
-          <View style={styles.switchRow}>
-            <Text style={styles.switchLabel}>Restaurant ouvert</Text>
-            <Switch
-              value={isOpen}
-              onValueChange={setIsOpen}
-              trackColor={{ false: '#D1D5DB', true: '#FDBA74' }}
-              thumbColor={isOpen ? '#EA580C' : '#F3F4F6'}
-            />
-          </View>
-
-          <TouchableOpacity
-            style={[styles.primaryBtn, saving && { opacity: 0.7 }]}
-            onPress={handleSaveProfile}
-            disabled={saving}
-          >
-            {saving ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <Text style={styles.primaryBtnText}>
-                {restaurant ? 'Mettre à jour le profil' : 'Créer et publier'}
-              </Text>
-            )}
-          </TouchableOpacity>
-        </View>
-
-        {/* Menu Manager */}
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Menu ({menuItems.length})</Text>
-
-          <TextInput
-            style={styles.input}
-            placeholder="Nom du plat (ex: Tacos Poulet L)"
-            value={itemName}
-            onChangeText={setItemName}
-          />
-          <TextInput
-            style={styles.input}
-            placeholder="Description courte (optionnel)"
-            value={itemDesc}
-            onChangeText={setItemDesc}
-          />
-          <View style={styles.priceRow}>
-            <TextInput
-              style={[styles.input, { flex: 1, marginBottom: 0 }]}
-              placeholder="Prix (DZD)"
-              value={itemPrice}
-              onChangeText={setItemPrice}
-              keyboardType="numeric"
-            />
-            <TouchableOpacity
-              style={[styles.addBtn, addingItem && { opacity: 0.7 }]}
-              onPress={handleAddMenuItem}
-              disabled={addingItem}
-            >
-              {addingItem ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+              {menuItems.length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <Text style={styles.emptyText}>
+                    Aucun article ajouté pour le moment.
+                  </Text>
+                </View>
               ) : (
-                <Text style={styles.addBtnText}>+ Ajouter</Text>
+                menuItems.map((item, idx) => (
+                  <View key={item.localId} style={styles.menuCard}>
+                    {item.image ? (
+                      <Image
+                        source={{ uri: item.image }}
+                        style={styles.menuPhoto}
+                      />
+                    ) : (
+                      <View style={styles.menuPhotoPlaceholder}>
+                        <Text style={{ fontSize: 24 }}>🍽️</Text>
+                      </View>
+                    )}
+
+                    <View style={styles.menuCardInfo}>
+                      <Text style={styles.menuCardName} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      <Text style={styles.menuCardCat}>{item.category}</Text>
+                      <Text style={styles.menuCardPrice}>{item.price} DA</Text>
+
+                      <View style={styles.menuCardActions}>
+                        <TouchableOpacity
+                          style={styles.editBtn}
+                          onPress={() => openEditItemModal(idx)}
+                        >
+                          <Text style={styles.editBtnText}>Modifier</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.deleteBtn}
+                          onPress={() => handleDeleteItem(idx)}
+                        >
+                          <Text style={styles.deleteBtnText}>Supprimer</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  </View>
+                ))
+              )}
+            </View>
+          )}
+
+          {/* STEP 5: SUMMARY */}
+          {step === 5 && (
+            <View>
+              <Text style={styles.bigQuestion}>Vérifiez votre boutique ✅</Text>
+              <Text style={styles.helperText}>
+                Tout est bon ? Appuyez sur « Envoyer » pour enregistrer.
+              </Text>
+
+              {shopPhoto ? (
+                <Image
+                  source={{ uri: shopPhoto }}
+                  style={styles.summaryCover}
+                  resizeMode="cover"
+                />
+              ) : null}
+
+              <View style={styles.summaryCard}>
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>Nom</Text>
+                  <Text style={styles.summaryValue}>{shopName}</Text>
+                </View>
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>Type</Text>
+                  <Text style={styles.summaryValue}>
+                    {getFinalCategories().join(', ')}
+                  </Text>
+                </View>
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>Téléphone</Text>
+                  <Text style={styles.summaryValue}>{phone}</Text>
+                </View>
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>Adresse</Text>
+                  <Text style={styles.summaryValue}>
+                    {address} ({city})
+                  </Text>
+                </View>
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>GPS</Text>
+                  <Text style={styles.summaryValue}>
+                    {coords ? '✅ Position exacte' : '📍 Aïn Beïda (par défaut)'}
+                  </Text>
+                </View>
+                <View style={[styles.summaryRow, { borderBottomWidth: 0 }]}>
+                  <Text style={styles.summaryLabel}>Menu</Text>
+                  <Text style={styles.summaryValue}>
+                    {menuItems.length} article(s)
+                  </Text>
+                </View>
+              </View>
+
+              {menuItems.slice(0, 4).map((item) => (
+                <View key={item.localId} style={styles.miniItemRow}>
+                  <Text style={styles.miniItemName}>{item.name}</Text>
+                  <Text style={styles.miniItemPrice}>{item.price} DA</Text>
+                </View>
+              ))}
+              {menuItems.length > 4 && (
+                <Text style={styles.moreItemsText}>
+                  + {menuItems.length - 4} autre(s) article(s)
+                </Text>
+              )}
+            </View>
+          )}
+        </ScrollView>
+
+        <View style={styles.bottomBar}>
+          {step < TOTAL_STEPS ? (
+            <TouchableOpacity style={styles.primaryBtn} onPress={handleNext}>
+              <Text style={styles.primaryBtnText}>Suivant →</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.primaryBtn}
+              onPress={handleSubmitAll}
+              disabled={submitting}
+            >
+              {submitting ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.primaryBtnText}>Envoyer</Text>
               )}
             </TouchableOpacity>
-          </View>
-
-          {menuItems.map((item, idx) => {
-            const available = item.isAvailable !== false;
-            return (
-              <View key={item._id || item.id || idx} style={styles.menuRow}>
-                <View style={{ flex: 1, paddingRight: 10 }}>
-                  <Text style={[styles.menuName, !available && { color: '#9CA3AF' }]}>
-                    {item.name}
-                  </Text>
-                  <Text style={styles.menuPrice}>{formatDZD(item.price || 0)}</Text>
-                </View>
-                <Switch
-                  value={available}
-                  onValueChange={() => handleToggleItem(item)}
-                  trackColor={{ false: '#D1D5DB', true: '#BBF7D0' }}
-                  thumbColor={available ? '#16A34A' : '#9CA3AF'}
-                />
-              </View>
-            );
-          })}
+          )}
         </View>
-      </ScrollView>
+      </KeyboardAvoidingView>
+
+      {/* STEP 4 MODAL */}
+      <Modal
+        visible={itemModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setItemModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>
+                {editingIndex !== null
+                  ? 'Modifier l’article'
+                  : 'Nouvel article'}
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  resetItemForm();
+                  setItemModalVisible(false);
+                }}
+              >
+                <Text style={styles.closeText}>Fermer</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <TouchableOpacity
+                style={styles.photoPicker}
+                onPress={handlePickPhoto}
+              >
+                {itemPhoto ? (
+                  <Image
+                    source={{ uri: itemPhoto }}
+                    style={styles.photoPreview}
+                  />
+                ) : (
+                  <View style={styles.photoPlaceholder}>
+                    <Text style={{ fontSize: 26 }}>📷</Text>
+                    <Text style={styles.photoPlaceholderText}>
+                      Ajouter une photo (optionnel)
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+
+              <Text style={styles.label}>Nom de l’article *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ex: Pizza Margherita, Tacos, Iced Matcha..."
+                placeholderTextColor="#A1A1AA"
+                value={itemName}
+                onChangeText={setItemName}
+              />
+
+              <Text style={styles.label}>Prix (en DA) *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ex: 450"
+                placeholderTextColor="#A1A1AA"
+                keyboardType="numeric"
+                value={itemPrice}
+                onChangeText={setItemPrice}
+              />
+
+              <Text style={styles.label}>Catégorie</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{ marginVertical: 6 }}
+              >
+                {MENU_CATEGORIES.map((cat) => {
+                  const active = itemCategory === cat;
+                  return (
+                    <TouchableOpacity
+                      key={cat}
+                      style={[styles.smallChip, active && styles.chipActive]}
+                      onPress={() => setItemCategory(cat)}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          active && styles.chipTextActive,
+                        ]}
+                      >
+                        {cat}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              <Text style={styles.label}>Description (optionnel)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ingrédients, taille..."
+                placeholderTextColor="#A1A1AA"
+                value={itemDescription}
+                onChangeText={setItemDescription}
+              />
+
+              <View style={styles.modalButtons}>
+                <TouchableOpacity
+                  style={styles.primaryBtn}
+                  onPress={() => saveModalItem(false)}
+                >
+                  <Text style={styles.primaryBtnText}>Enregistrer</Text>
+                </TouchableOpacity>
+
+                {editingIndex === null && (
+                  <TouchableOpacity
+                    style={styles.secondaryBtn}
+                    onPress={() => saveModalItem(true)}
+                  >
+                    <Text style={styles.secondaryBtnText}>
+                      + Ajouter un autre
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#FAFAFA' },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#FAFAFA' },
-  container: { padding: 16, paddingBottom: 40 },
-  topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
-  heading: { fontSize: 19, fontWeight: '800', color: '#111827' },
-  opsBtn: {
+  container: { flex: 1, backgroundColor: BG },
+  center: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: BG,
+  },
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#FFEDD5',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: CARD,
+  },
+  topBarTitle: { fontSize: 17, fontWeight: '700', color: TEXT },
+  stepIndicator: { fontSize: 14, fontWeight: '700', color: MUTED },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#F4F4F5',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  iconBtnText: { fontSize: 20, fontWeight: '700', color: TEXT },
+  logoutPill: {
+    backgroundColor: '#FEE2E2',
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
   },
-  opsBtnText: { fontSize: 12, fontWeight: '700', color: '#EA580C' },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, marginBottom: 16, elevation: 1 },
-  sectionTitle: { fontSize: 16, fontWeight: '800', color: '#111827', marginBottom: 12 },
-  label: { fontSize: 13, fontWeight: '700', color: '#374151', marginBottom: 6 },
-  input: {
+  logoutPillText: { color: '#B91C1C', fontWeight: '700', fontSize: 12 },
+  progressTrack: { height: 6, backgroundColor: '#E4E4E7', width: '100%' },
+  progressFill: { height: '100%', backgroundColor: ORANGE },
+  wizardScroll: { padding: 18, paddingBottom: 32 },
+  stepCard: {
+    backgroundColor: CARD,
+    borderRadius: 18,
+    padding: 20,
     borderWidth: 1,
-    borderColor: '#D1D5DB',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderColor: BORDER,
+  },
+  bigQuestion: {
+    fontSize: 23,
+    fontWeight: '800',
+    color: TEXT,
+    lineHeight: 31,
+    marginBottom: 8,
+  },
+  helperText: {
     fontSize: 14,
-    backgroundColor: '#FAFAFA',
-    marginBottom: 12,
+    color: MUTED,
+    marginBottom: 18,
+    lineHeight: 20,
   },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    backgroundColor: '#FFFFFF',
-  },
-  chipActive: { backgroundColor: '#EA580C', borderColor: '#EA580C' },
-  chipText: { fontSize: 12, fontWeight: '600', color: '#374151' },
-  chipTextActive: { color: '#FFFFFF' },
-  previewImg: { width: '100%', height: 140, borderRadius: 12, marginBottom: 12 },
-  switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  switchLabel: { fontSize: 14, fontWeight: '700', color: '#111827' },
-  primaryBtn: { backgroundColor: '#EA580C', paddingVertical: 13, borderRadius: 12, alignItems: 'center' },
-  primaryBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 15 },
-  priceRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
-  addBtn: { backgroundColor: '#EA580C', paddingHorizontal: 16, justifyContent: 'center', borderRadius: 10 },
-  addBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
-  menuRow: {
+  gpsBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 10,
-    borderTopWidth: 1,
-    borderTopColor: '#F3F4F6',
+    gap: 12,
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1.5,
+    borderColor: ORANGE,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 10,
   },
-  menuName: { fontSize: 14, fontWeight: '700', color: '#111827' },
-  menuPrice: { fontSize: 13, color: '#EA580C', fontWeight: '700', marginTop: 2 },
+  gpsBtnSuccess: {
+    backgroundColor: '#F0FDF4',
+    borderColor: '#16A34A',
+  },
+  gpsEmoji: { fontSize: 24 },
+  gpsTitle: { fontSize: 15, fontWeight: '800', color: ORANGE },
+  gpsTitleSuccess: { color: '#15803D' },
+  gpsSub: { fontSize: 12, color: MUTED, marginTop: 2 },
+  bigInput: {
+    backgroundColor: BG,
+    borderWidth: 1.5,
+    borderColor: BORDER,
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    fontSize: 17,
+    color: TEXT,
+    marginBottom: 12,
+  },
+  label: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: TEXT,
+    marginTop: 12,
+    marginBottom: 6,
+  },
+  input: {
+    backgroundColor: BG,
+    borderWidth: 1,
+    borderColor: BORDER,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: TEXT,
+  },
+  chipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 8,
+  },
+  chip: {
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 99,
+    backgroundColor: '#F4F4F5',
+    borderWidth: 1.5,
+    borderColor: BORDER,
+  },
+  smallChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 99,
+    backgroundColor: '#F4F4F5',
+    borderWidth: 1,
+    borderColor: BORDER,
+    marginRight: 8,
+  },
+  chipActive: { backgroundColor: '#FFF7ED', borderColor: ORANGE },
+  chipText: { fontSize: 14, fontWeight: '600', color: TEXT },
+  chipTextActive: { color: ORANGE, fontWeight: '700' },
+  bigAddBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFF7ED',
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: ORANGE,
+    borderRadius: 16,
+    paddingVertical: 20,
+    marginBottom: 16,
+    gap: 10,
+  },
+  bigAddPlus: { fontSize: 28, fontWeight: '800', color: ORANGE, lineHeight: 30 },
+  bigAddText: { fontSize: 16, fontWeight: '700', color: ORANGE },
+  emptyBox: {
+    backgroundColor: CARD,
+    borderRadius: 16,
+    padding: 24,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+  emptyText: { color: MUTED, fontSize: 14 },
+  menuCard: {
+    flexDirection: 'row',
+    backgroundColor: CARD,
+    borderRadius: 16,
+    padding: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: BORDER,
+    gap: 12,
+  },
+  menuPhoto: { width: 82, height: 82, borderRadius: 12, backgroundColor: '#F4F4F5' },
+  menuPhotoPlaceholder: {
+    width: 82,
+    height: 82,
+    borderRadius: 12,
+    backgroundColor: '#FFF7ED',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  menuCardInfo: { flex: 1, justifyContent: 'space-between' },
+  menuCardName: { fontSize: 16, fontWeight: '700', color: TEXT },
+  menuCardCat: { fontSize: 12, color: MUTED, marginTop: 2 },
+  menuCardPrice: { fontSize: 15, fontWeight: '800', color: ORANGE, marginTop: 4 },
+  menuCardActions: { flexDirection: 'row', gap: 8, marginTop: 8 },
+  editBtn: {
+    backgroundColor: '#F4F4F5',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  editBtnText: { fontSize: 12, fontWeight: '700', color: TEXT },
+  deleteBtn: {
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  deleteBtnText: { fontSize: 12, fontWeight: '700', color: '#B91C1C' },
+  summaryCover: {
+    width: '100%',
+    height: 140,
+    borderRadius: 16,
+    marginBottom: 12,
+    backgroundColor: '#E4E4E7',
+  },
+  summaryCard: {
+    backgroundColor: CARD,
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: BORDER,
+    marginBottom: 14,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F4F4F5',
+    gap: 12,
+  },
+  summaryLabel: { fontSize: 14, color: MUTED, fontWeight: '600' },
+  summaryValue: {
+    fontSize: 14,
+    color: TEXT,
+    fontWeight: '700',
+    flex: 1,
+    textAlign: 'right',
+  },
+  miniItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    backgroundColor: CARD,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 12,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+  miniItemName: { fontSize: 14, fontWeight: '600', color: TEXT },
+  miniItemPrice: { fontSize: 14, fontWeight: '700', color: ORANGE },
+  moreItemsText: { textAlign: 'center', color: MUTED, fontSize: 13, marginTop: 4 },
+  bottomBar: {
+    padding: 16,
+    backgroundColor: CARD,
+    borderTopWidth: 1,
+    borderTopColor: BORDER,
+  },
+  primaryBtn: {
+    backgroundColor: ORANGE,
+    borderRadius: 14,
+    paddingVertical: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
+  secondaryBtn: {
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1.5,
+    borderColor: '#FDBA74',
+    borderRadius: 14,
+    paddingVertical: 15,
+    alignItems: 'center',
+    marginTop: 10,
+  },
+  secondaryBtnText: { color: ORANGE, fontSize: 15, fontWeight: '700' },
+  statusContainer: { flexGrow: 1, justifyContent: 'center', padding: 20 },
+  statusCard: {
+    backgroundColor: CARD,
+    borderRadius: 20,
+    padding: 24,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+  statusEmoji: { fontSize: 48, textAlign: 'center', marginBottom: 12 },
+  statusTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: TEXT,
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  statusSubtitle: {
+    fontSize: 14,
+    color: MUTED,
+    textAlign: 'center',
+    lineHeight: 21,
+    marginBottom: 20,
+  },
+  miniSummary: {
+    backgroundColor: BG,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 20,
+    gap: 6,
+  },
+  miniSummaryText: { fontSize: 14, fontWeight: '600', color: TEXT },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalCard: {
+    backgroundColor: CARD,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    padding: 20,
+    maxHeight: '90%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  modalTitle: { fontSize: 18, fontWeight: '800', color: TEXT },
+  closeText: { fontSize: 15, color: MUTED, fontWeight: '600' },
+  photoPicker: {
+    height: 110,
+    borderRadius: 14,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: BORDER,
+    backgroundColor: BG,
+    marginBottom: 8,
+  },
+  photoPreview: { width: '100%', height: '100%' },
+  photoPlaceholder: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+  },
+  photoPlaceholderText: { fontSize: 13, color: MUTED, fontWeight: '600' },
+  modalButtons: { marginTop: 18, paddingBottom: 12 },
 });
