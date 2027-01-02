@@ -1,11 +1,11 @@
 import axios from 'axios';
 import { io } from 'socket.io-client';
 
-export const BASE_URL = 'http://192.168.1.11:5050';
+export const BASE_URL = 'https://fort4food-backend.onrender.com';
 
 export const api = axios.create({
   baseURL: `${BASE_URL}/api`,
-  timeout: 10000,
+  timeout: 60000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -13,6 +13,8 @@ export const api = axios.create({
 
 export const socket = io(BASE_URL, {
   autoConnect: false,
+  reconnection: true,
+  reconnectionDelay: 2000,
 });
 
 export const setAuthToken = (token) => {
