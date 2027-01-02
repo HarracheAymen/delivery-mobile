@@ -15,14 +15,14 @@
       "package": "com.fort4food.app",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION"
+        "ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#EA580C",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
-      }
+  "backgroundColor": "#FFFFFF",
+  "foregroundImage": "./assets/android-icon-foreground.png"
+}
     },
     "plugins": [
       [
@@ -34,6 +34,11 @@
     ],
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "c15f17f9-9db4-4b99-9f1a-d5cd29235df7"
+      }
     }
   }
 }
